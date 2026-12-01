@@ -72,7 +72,7 @@ from sprite_gen.spec.runio import atomic_write_text, refuse_overlap
 from sprite_gen.util.cli_kwargs import namespace_from_kwargs
 from . import address, higgsfield, prompt_parts, refusal, retry
 from . import handedness as handed_mod
-from .base import PROVIDER_GROK, PROVIDER_HIGGSFIELD, announce_api_billing, print_json
+from .base import PROVIDER_ANTIGRAVITY, PROVIDER_GROK, PROVIDER_HIGGSFIELD, announce_api_billing, print_json
 from .facing import FACINGS, validate as validate_facing
 from sprite_gen.video import facing as facing_mod
 from .xai import (
@@ -87,6 +87,9 @@ DEFAULT_MODEL = "grok-imagine-video-1.5"
 # Who makes the clip: `--provider`, grok unless named. The report names it by these words.
 VIDEO_PROVIDERS = (PROVIDER_GROK, PROVIDER_HIGGSFIELD)
 REPORT_PROVIDER = {PROVIDER_GROK: "grok-imagine", PROVIDER_HIGGSFIELD: "higgsfield"}
+# An image provider (`gen`) someone may name for a clip, and what it is told.
+ANTIGRAVITY_NO_CLIPS = ("the Antigravity CLI makes and edits pictures only and has no video tool; make the clip with "
+                        f"{' or '.join(VIDEO_PROVIDERS)}")
 # What a grok clip is asked for when the flag is not given; a higgsfield clip sends neither then (the model's own).
 GROK_DURATION_DEFAULT = 6
 GROK_RESOLUTION_DEFAULT = "720p"
@@ -888,8 +891,7 @@ def generate_video(
     Raises SystemExit on any failure."""
     if request.provider == PROVIDER_HIGGSFIELD:
         return _generate_higgsfield(request, credential=credential, sleep=sleep, poll_timeout=poll_timeout)
-    if request.provider != PROVIDER_GROK:
-        raise SystemExit(f"video: unknown --provider {request.provider!r}; expected one of {', '.join(VIDEO_PROVIDERS)}")
+    _only_grok_from_here("video", request.provider)
     # Late-bound so a test that monkeypatches the module-level transport never
     # reaches the network through a default captured at definition time.
     call = call or http_json
@@ -1095,6 +1097,14 @@ def edit_video(
     )
 
 
+def _only_grok_from_here(verb: str, provider: str) -> None:
+    """Past Higgsfield's branch the request is Grok's, so any other name is refused, antigravity with why."""
+    if provider == PROVIDER_ANTIGRAVITY:
+        raise SystemExit(f"{verb}: --provider {provider}: {ANTIGRAVITY_NO_CLIPS}")
+    if provider != PROVIDER_GROK:
+        raise SystemExit(f"{verb}: unknown --provider {provider!r}; expected one of {', '.join(VIDEO_PROVIDERS)}")
+
+
 def resume_video(
     request: ResumeRequest,
     *,
@@ -1120,6 +1130,7 @@ def resume_video(
         )
     if request.provider == PROVIDER_HIGGSFIELD:
         return _resume_higgsfield(request_id, request.out, credential=credential, sleep=sleep, poll_timeout=poll_timeout)
+    _only_grok_from_here("video-resume", request.provider)
     credential = credential or resolve_credential()
     out = request.out.expanduser().resolve()
     published = _poll_publish(
@@ -1261,8 +1272,15 @@ def _add_prompt_and_report(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--report", type=Path, help="write the sprite-gen-video-report JSON here")
 
 
+def clip_provider(name: str) -> str:
+    """A clip provider's name as a flag takes it, before its choices: antigravity is told why it is not one."""
+    if name == PROVIDER_ANTIGRAVITY:
+        raise argparse.ArgumentTypeError(ANTIGRAVITY_NO_CLIPS)
+    return name
+
+
 def _add_provider(parser: argparse.ArgumentParser, help: str) -> None:
-    parser.add_argument("--provider", choices=VIDEO_PROVIDERS, default=PROVIDER_GROK, help=help)
+    parser.add_argument("--provider", type=clip_provider, choices=VIDEO_PROVIDERS, default=PROVIDER_GROK, help=help)
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:

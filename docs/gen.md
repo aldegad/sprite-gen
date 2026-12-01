@@ -1,6 +1,6 @@
 # `sprite-gen gen` — provider-backed image generation (engine SSoT)
 
-> Owns: `sprite-gen gen` / `gen-set`: providers, default resolution and what a default codex that cannot run turns into, the model a codex generation runs on (its driver) and the model codex reads a picture on, transparency strategy per provider, the billed knobs (`--quality`, `--resolution`), Higgsfield's two routes (its CLI login, then its API key), where every direct provider call goes (`SPRITE_GEN_<PROVIDER>_BASE_URL`) and turning subscription logins off (`SPRITE_GEN_LOGINS`), when a refused provider request is sent again (every direct provider call), row usage · Index: [docs/README.md](README.md)
+> Owns: `sprite-gen gen` / `gen-set`: providers, default resolution and what a default codex that cannot run turns into, the model a codex generation runs on (its driver) and the model codex reads a picture on, transparency strategy per provider, the billed knobs (`--quality`, `--resolution`), Higgsfield's two routes (its CLI login, then its API key), Antigravity on the `agy` CLI login and the terms it runs under, where every direct provider call goes (`SPRITE_GEN_<PROVIDER>_BASE_URL`) and turning subscription logins off (`SPRITE_GEN_LOGINS`), when a refused provider request is sent again (every direct provider call), row usage · Index: [docs/README.md](README.md)
 
 Generation is a first-class engine module (`sprite_gen/gen/`). One call = a prompt (+ optional reference images) → one **verified** PNG on
 disk, with an optional transparent output whose strategy is decided per provider
@@ -11,8 +11,10 @@ OpenRouter, fal, BytePlus, …) are absent because nobody here uses them, not be
 of a design objection; a contributed provider is welcome when its author will keep
 maintaining it ([#37](https://github.com/aldegad/sprite-gen/issues/37)). A backend
 whose terms forbid reaching a subscription login from third-party software is not
-added, however it is invoked
-([#36](https://github.com/aldegad/sprite-gen/pull/36), Antigravity).
+added, however it is invoked. Antigravity was declined on that ground
+([#36](https://github.com/aldegad/sprite-gen/pull/36)) and added once its terms permitted
+running its own CLI from another program
+([Antigravity](#antigravity--the-agy-cli-login)).
 
 | Provider | Backend | Auth | Billing | Output truth | Transparency strategy |
 |---|---|---|---|---|---|
@@ -20,6 +22,7 @@ added, however it is invoked
 | `grok` | direct Imagine `/images/generations` or `/images/edits` | Grok login (preferred) or `XAI_API_KEY` | your SuperGrok Imagine quota; console credit only on the key route | inline bytes decoded and re-encoded as a verified PNG | `chroma` — Imagine returns JPEG only; generate on a key and matte it out |
 | `openai` | direct Images `/v1/images/generations` or `/v1/images/edits` | `OPENAI_API_KEY` | **billed per call** — for servers and SaaS | inline base64 decoded and published as a verified PNG | **`native`** — `background: transparent` returns a real alpha channel |
 | `higgsfield` | the official `higgsfield` CLI, or without its login the REST API (`POST /<model>`) | `higgsfield auth login` (preferred) or `HF_API_KEY_ID` + `HF_API_KEY_SECRET` / `HF_CREDENTIALS` | your Higgsfield subscription credits; prepaid API credit, **billed per call**, only on the key route | the finished job's file, downloaded and published as a verified PNG | `chroma` — one answer for every model it runs; generate on a key and matte it out |
+| `antigravity` | the official `agy` CLI's `image-generator` subagent (`generate_image`) | the `agy` login, nothing else | your Antigravity plan's quota | the file the subagent's session record names, inside the call's own conversation folder, published as a verified PNG | `chroma` — it saves a JPEG; generate on a key and matte it out |
 
 The strategy is declared **once**, on the adapter (`Provider.transparency`), and is
 the only place that says what a backend can do. See
@@ -27,7 +30,7 @@ the only place that says what a backend can do. See
 
 ## Subscription first — `openai` runs only when you chose it
 
-`codex`, `grok` and `higgsfield` (on its CLI login) run on a subscription the user already pays for. `openai`
+`codex`, `grok`, `antigravity` and `higgsfield` (on its CLI login) run on a subscription the user already pays for. `openai`
 reaches the same family of GPT image models over the REST API with nothing but a
 key — which is what a headless container (a Modal worker, CI, a SaaS backend) can
 have, and where an interactive ChatGPT login cannot exist — and every call is
@@ -48,14 +51,15 @@ If you are one person generating sprites, use `codex` or `grok`. `higgsfield` ru
 the way `grok` does: on its CLI login first and on its key only without one
 ([Higgsfield](#higgsfield--its-cli-login-first-its-api-key-without-one)). It is not the
 hard default and the guided flow does not offer it; `--provider higgsfield` or
-`SPRITE_GEN_DEFAULT_PROVIDER=higgsfield` chooses it.
+`SPRITE_GEN_DEFAULT_PROVIDER=higgsfield` chooses it. `antigravity` is chosen the same way, and
+runs on its login only ([Antigravity](#antigravity--the-agy-cli-login)).
 
 ## Default provider selection
 
 `--provider` is **optional**. When omitted, the backend is resolved by a fixed
 precedence:
 
-1. **`SPRITE_GEN_DEFAULT_PROVIDER`** env var (`codex`, `grok` or `higgsfield`) — the user override.
+1. **`SPRITE_GEN_DEFAULT_PROVIDER`** env var (`codex`, `grok`, `higgsfield` or `antigravity`) — the user override.
    An unknown value fails loud.
 2. **`codex`** — the hard default (GPT `image_gen`).
 
@@ -305,6 +309,111 @@ text check `unverified`. Transparency is `chroma`
 | `video._generate_higgsfield`, `_resume_higgsfield`, `_validate_higgsfield`, `_higgsfield_clip`, `_publish_clip`, `_grok_only` | `video` / `video-resume` on Higgsfield, extend and edit refused |
 | `video.batch` `--video-provider`, `--video-model` | `video-set` passing them to each clip |
 
+## Antigravity — the `agy` CLI login
+
+`sprite-gen gen --provider antigravity` → `AntigravityProvider` → `sprite_gen/gen/antigravity.py`.
+It makes and edits pictures through the official Antigravity CLI (`agy`), on the login the
+binary itself holds (run `agy` with no arguments to sign in). sprite-gen never reads, stores
+or forwards its token. There is no second route: the child runs without `GEMINI_API_KEY`,
+`GOOGLE_API_KEY` and `AGY_ADC_AUTH`, which agy can run on instead and which bill per use,
+and with `SPRITE_GEN_LOGINS=off` the provider is refused and `agy` is not run. Everything
+below was measured with agy 1.5.20 on 2026-12-01, except where it says otherwise.
+
+**Terms.** Read them before you use this with your account. Section 6 of the
+[Antigravity terms](https://antigravity.google/terms) (read 2026-12-01, the page shows no
+date) permits "running the unmodified Antigravity harness through its supported
+interfaces", and names "calling it as a tool or subagent from another harness" and "using
+the Antigravity CLI in headless mode". It forbids using its OAuth tokens outside the
+official runtime, modifying or bypassing the runtime, making the harness "a raw model proxy
+for an external agent loop or inference backend", and sharing or reselling one person's
+entitlement. It says a violation may suspend Antigravity access, with an appeal, and not
+the wider Google account. Google's [FAQ](https://antigravity.google/docs/faq), read the
+same day, does not match: it still says that wrapping `agy` inside third-party coding
+agents or applications "is not supported under consumer plans", and that using third-party
+software to access Antigravity is a violation. This provider runs the unmodified binary in
+its headless mode for the person signed in, on their own machine. It is not for a service
+that makes pictures for other people.
+
+**The login is asked first.** `agy models` answers exit 0 with the models the login may
+run, and exit 1 with "Please sign in" without one. Any other answer is refused rather than
+guessed. `agy -p` without a login opens a browser and waits, so it is never run before
+`agy models` has answered.
+
+**One picture.** Only agy's built-in `image-generator` subagent has the picture tool,
+`generate_image`. The driver, the model `agy -p` runs on, only hands it the task, so it is
+the lightest one listed: `gemini-4-hydrogen-low`. `--model` names another that `agy models`
+lists, and any other is refused before the run. Antigravity chooses the picture model
+itself. Left alone, the subagent writes its own prompt and tries up to three times, so the
+task asks for exactly one call with your prompt as it is. The prompt goes in on stdin
+(`--input-format stream-json`). A picture took 22 to 57 s.
+
+The agent works in a new, empty folder that holds copies of the `--ref` images and nothing
+else. `--dangerously-skip-permissions` is not used: without it, print mode denies shell
+commands, and a picture needs none. `--sandbox` is on.
+
+**What is true is the record and the bytes.** agy ends exit 0 and `SUCCESS` even when no
+picture was made, and tells the failure in prose, so nothing a model says is read.
+`generate_image` saves a JPEG in the conversation's own folder, and the subagent's session
+record (`transcript_full.jsonl`) holds each call's arguments, its status and the file it
+saved. `transcript.jsonl`, the record agy's event names, cuts long arguments. The picture
+is the last one the record marks done, and it is published as a verified PNG only when
+
+- its file is inside this call's own conversation folder and decodes as an image;
+- the call was passed exactly the `--ref` images asked for, in order;
+- the call was passed the `--aspect-ratio` asked for.
+
+Otherwise the call fails and nothing is published. A prompt that was passed on changed is
+kept and said on stderr, as on codex: `extra.prompt_passed` holds the verdict.
+
+| Flag | On Antigravity |
+|---|---|
+| `--ref` | up to three, with the `--layout-guide` counted; a fourth is refused before the run |
+| `--aspect-ratio` | `1:1` `2:3` `3:2` `3:4` `4:3` `9:16` `16:9`; with none, the tool's own default. `1:1` came back 1024x1024, `16:9` 1376x768, `3:4` 896x1200 |
+| `--quality`, `--resolution` | refused: the tool has neither |
+| `--transparent` | `chroma`: a JPEG has no alpha. The prompt names the key background, as for grok |
+| `--facing` with `--ref` | refused before the run: this provider has no vision call. `logo` marks its text check `unverified` |
+
+**Failures.** agy's own time limit (exit 3, `print_timeout`) and a run that does not end are
+timeouts, and `gen` retries those once. A used-up quota is said as one and switches to no
+other provider. It is recognised by the `RESOURCE_EXHAUSTED` status or by agy's own
+messages, which were read from the binary and its changelog; no quota was used up to see
+one. Any other failure is said in agy's words. Keys, URL queries, email addresses and the
+home folder's path are masked in all of them.
+
+**What a picture leaves behind.** After a picture is published, its own conversation is
+removed: `agy conversations clean --yes <id>` takes it off agy's list, and the two
+`brain/` folders that command leaves are deleted after it. `--keep-session` keeps them, and
+so does a failed call, for a look at what went wrong. When they cannot all be removed, the
+picture is kept, stderr says so and `extra.session_cleaned` is false. The report's `extra`
+also holds `auth_source` (`antigravity-login`) and `image_calls`. `session_id` is the
+conversation's id, and the report holds no agy path.
+
+**No clips.** Antigravity has no video tool. `video`, `video-extend`, `video-edit`,
+`video-resume` and `video-set --video-provider` refuse `antigravity`, naming grok and
+higgsfield.
+
+### What the Antigravity provider reuses and what it adds
+
+| Reused from the engine | For |
+|---|---|
+| `base.logins_on`, `LOGINS_OFF`, `provider_binary`, `provider_subprocess_env` | logins off, finding the binary, the child's environment |
+| `base.publish_png`, `GEN_TIMEOUT_SECONDS`, `GenTimeoutError`; `gen`'s verification, its one retry and `chroma.key_transparent` | publishing the picture, the time limit, and `--transparent` |
+| `codex_provider.passed_prompt` (now with the tool's name) | `extra.prompt_passed` |
+| `refusal.redact` | keys and URL queries masked in what agy said |
+| `gen`'s `vision` check, `logo.route_of` | `--facing` with `--ref` refused before the run; a logo's calls counted as subscription |
+
+| Written new | What it does |
+|---|---|
+| `antigravity.models` | the login and the models it may run, asked before anything else |
+| `antigravity.draw` (`_task`, `_calls`, `_run_failed`, `_refused`) | one run, its record read and checked, its failures |
+| `antigravity.clean` | this call's conversation removed |
+| `antigravity.child_env`, `_masked` | no key that bills per use; emails and the home path masked |
+| `antigravity_provider.AntigravityProvider` | the `gen` adapter: flags refused, references copied, the driver model checked |
+| `video.clip_provider`, `ANTIGRAVITY_NO_CLIPS` | the clip verbs' refusal |
+
+Not used: `address`, `retry` and `announce_api_billing`, since sprite-gen sends no HTTP request
+here and no key is billed.
+
 ## Provider addresses
 
 sprite-gen calls four providers over HTTP itself, with no SDK. Each provider's calls go
@@ -339,7 +448,7 @@ the provider's API forwards these too, so a sandbox with no network of its own n
 nothing else. Without the variable the URL is fetched where it points, as before.
 
 The variables reach the engine's own calls. A subscription login (`codex`, `claude`,
-the `higgsfield` CLI) runs in its own binary on its own network and does not read them; with
+`agy`, the `higgsfield` CLI) runs in its own binary on its own network and does not read them; with
 `SPRITE_GEN_LOGINS=off` none is used ([below](#subscription-logins-off)). The one
 place that builds these URLs is `sprite_gen/gen/address.py`, and no other module
 names a provider's address (`tests/gen/test_provider_address.py`).
@@ -359,6 +468,7 @@ the order as before; any other value stops the call naming the variable.
 | Anthropic (`pixel-draw`) | `claude auth status` first; `ANTHROPIC_API_KEY` only without a subscription login, and for `--batch` | `ANTHROPIC_API_KEY`; `claude` is not run |
 | codex (`gen --provider codex`, its vision checks) | `codex login status`, then `codex exec` | not usable: `codex login status` is not run; a default codex [asks, or runs what you chose](#when-codex-cannot-run--ask-or-what-you-chose), naming `SPRITE_GEN_LOGINS=off`; `--provider codex` stops |
 | Higgsfield (`gen` / `video` / `video-resume --provider higgsfield`) | `higgsfield account status` first; `HF_API_KEY_ID` + `HF_API_KEY_SECRET` or `HF_CREDENTIALS` only without a login | the key; `higgsfield` is not run |
+| Antigravity (`gen --provider antigravity`) | `agy models`, then `agy -p` | not usable: `agy` is not run, and the call stops naming `SPRITE_GEN_LOGINS=off` |
 | OpenAI (`gen --provider openai`) | the key; it has no login | the same |
 
 Each key keeps its own rule either way: set but empty is refused naming it, and a
@@ -379,22 +489,22 @@ Anthropic transport of `pixel-draw` (docs/pixel-draw.md), and Higgsfield on its 
 
 ```bash
 sprite-gen gen \
-  [--provider codex|grok|openai|higgsfield] # optional; default = SPRITE_GEN_DEFAULT_PROVIDER env → codex; a codex that cannot run asks (exit 75) or runs what you chose for that. openai bills per call; higgsfield on its key does
+  [--provider codex|grok|openai|higgsfield|antigravity] # optional; default = SPRITE_GEN_DEFAULT_PROVIDER env → codex; a codex that cannot run asks (exit 75) or runs what you chose for that. openai bills per call; higgsfield on its key does
   --prompt "…"            # or --prompt-file PROMPT.txt
   --out DEST.png \
-  [--ref REF.png ...]     # repeatable; Grok accepts up to five references, openai up to sixteen, higgsfield what the model declares
+  [--ref REF.png ...]     # repeatable; Grok accepts up to five references, openai up to sixteen, higgsfield what the model declares, antigravity up to three
   [--transparent [--alpha-mode auto|native|chroma] [--chroma-key magenta|green]] \
   [--white-check CHECK.png] \
-  [--aspect-ratio 1:1]    # grok, openai and higgsfield, e.g. 1:1 or 16:9; grok single-ref edits inherit the source ratio; openai maps it to a gpt-image size; higgsfield sends it when the model takes it
+  [--aspect-ratio 1:1]    # every provider but codex (ignored), e.g. 1:1 or 16:9; grok single-ref edits inherit the source ratio; openai maps it to a gpt-image size; higgsfield sends it when the model takes it; antigravity takes seven ratios
   [--quality low|medium|high|xhigh|max|auto] # billed effort; openai takes the range, grok takes auto/low/medium, higgsfield what the model declares
   [--resolution 1k|1.5k|2k]  # grok output-size tier, priced with --quality; higgsfield sends it when the model takes it
-  [--model ID]            # grok and openai: the image model; higgsfield: a CLI job type on the login, a documented endpoint on the key; codex: the driver model for this call (below)
+  [--model ID]            # grok and openai: the image model; higgsfield: a CLI job type on the login, a documented endpoint on the key; codex and antigravity: the driver model for this call
   [--layout-guide [figure]]  # attach the one-slot figure layout guide (bare flag)
   [--direction side|front|back|front_diagonal|back_diagonal [--facing right|left]] # add the engine's view sentence
   [--handed "the black smartwatch=left wrist" ...]  # with --direction: where an item on one side is in that view
   [--body-plan quadruped | --body-plan "the horse=quadruped" ...]  # with --direction: the view for that body
   [--report REPORT.json] \
-  [--keep-session]        # codex: keep the rollout jsonl instead of deleting it
+  [--keep-session]        # codex: keep the rollout jsonl; antigravity: keep the agy conversation
 ```
 
 Backward-compatible wrapper: `$SPRITE_GEN_ROOT/.venv/bin/python $SPRITE_GEN_ROOT/scripts/generate_sprite_image.py …` (same args).
@@ -406,7 +516,7 @@ Backward-compatible wrapper: `$SPRITE_GEN_ROOT/.venv/bin/python $SPRITE_GEN_ROOT
   report is published** (No Silent Fallback).
 - The pre-process raw is preserved next to the destination as `<out>.raw.png` for audit.
 - `--report` writes a `sprite-gen-image-report` JSON: provider, prompt, out/raw paths,
-  `raw_bytes`, `elapsed_seconds`, `session_id` (codex), an `alpha` block
+  `raw_bytes`, `elapsed_seconds`, `session_id` (codex, antigravity), an `alpha` block
   (`strategy` + the measured stats), the `chroma` stats when chroma keying ran, plus the provider `extra` block
   (`auth_source`, `transport`, `endpoint`, and the knobs the request actually
   carried).
@@ -432,6 +542,7 @@ capability, declared in its adapter:
 | `grok` | `auto` `low` `medium` | `1k` `1.5k` `2k` |
 | `openai` | `auto` `low` `medium` `high` `xhigh` `max` | refused — a gpt-image `size` comes from `--aspect-ratio` |
 | `higgsfield` | what the model declares (`gpt_image_2_6`: all six; `xai/grok-imagine-image-2.0` on the key: `low` `medium`) | what the model declares (`gpt_image_2_6`: `1k` `2k`; on the key `1k` `2k`) |
+| `antigravity` | refused — `generate_image` has none | refused |
 
 - **Omitted = the provider's own default.**
 - **A level a provider cannot honour fails before the call.** It is never dropped
@@ -452,7 +563,7 @@ strategy it can execute, and `--alpha-mode auto` (the default) follows it:
 | Strategy | Who | What happens | Refused when |
 |---|---|---|---|
 | `native` | `codex` (**first choice**), `openai` (`background: transparent`) | On codex the transport prompt asks image_gen for a genuinely transparent background; on openai the request carries `background: transparent` with `output_format: png`, which the API answers with a real alpha channel. Either way the decoded PNG's alpha is **measured**: no alpha band or `alpha_zero_pct: 0.0` refuses to publish, RGB under alpha 0 is scrubbed, partial alpha (1–254) is left as produced and reported as `partial_alpha_pct`. | The model drew a checkerboard / flat background (RGB image) — nothing can recover alpha from that, so the run fails instead of silently keying. |
-| `chroma` | `grok` and `higgsfield` (only option), `codex` with `--alpha-mode chroma` | Generate on a `#FF00FF` (or `#00FF00`) background — pick the key by subject colour (magenta subjects → green key) — and matte it out. Gradients and texture within that chroma family are supported. | `alpha_zero_pct: 0.0` after keying, or stale RGB under alpha 0; and, before keying, a background painted as a transparency checkerboard (below). |
+| `chroma` | `grok`, `higgsfield` and `antigravity` (only option), `codex` with `--alpha-mode chroma` | Generate on a `#FF00FF` (or `#00FF00`) background — pick the key by subject colour (magenta subjects → green key) — and matte it out. Gradients and texture within that chroma family are supported. | `alpha_zero_pct: 0.0` after keying, or stale RGB under alpha 0; and, before keying, a background painted as a transparency checkerboard (below). |
 
 - **`auto` steps down to `chroma` when `--ref` is attached**, on either native provider. The decision is made before
   the model runs, printed to stderr, and recorded as `alpha.strategy_source:

@@ -19,13 +19,14 @@ from typing import Any
 
 from sprite_gen.gen import address, anthropic_api, codex_provider, higgsfield, openai_provider, xai
 from sprite_gen.gen.base import LOGINS_ENV
+from sprite_gen.gen.video import clip_provider
 from sprite_gen.util.console import utf8_streams
 
 KIND = "sprite-gen-capabilities"
 
 # The providers each verb may call over HTTP (`address.PROVIDERS`); a verb not named calls none. `gen`, `gen-set`
 # and `logo` reach OpenAI by `--provider openai`, xAI by `--provider grok` and Higgsfield's API by `--provider
-# higgsfield` on its key (codex and the `higgsfield` CLI run on their own logins, `base.logins_on`); `curation`
+# higgsfield` on its key (codex, `agy` and the `higgsfield` CLI run on their own logins, `base.logins_on`); `curation`
 # reaches xAI by its reroll and in-between buttons (codex or grok); `video` and `video-resume` reach xAI, or
 # Higgsfield by `--provider higgsfield`; `video-set` makes each clip with `video` (`--video-provider`) and checks a
 # side view's facing on Grok. `video-extend` and `video-edit` are Grok's alone.
@@ -48,7 +49,8 @@ KEY_ENVS = {address.OPENAI: openai_provider.AUTH_ENV, address.XAI: xai.AUTH_ENV,
 # A key that may also be given as two variables, its id and its secret: Higgsfield's `Key <id>:<secret>`.
 KEY_ENV_PAIRS = {address.HIGGSFIELD: (higgsfield.KEY_ID_ENV, higgsfield.KEY_SECRET_ENV)}
 # Argument types by name; any other is its parsing function's name without `_` and `parse_` (`_parse_grid`: grid).
-TYPES = {str: None, int: "int", float: "float"}
+# `clip_provider` only says why a name is not a choice: the value is text.
+TYPES = {str: None, clip_provider: None, int: "int", float: "float"}
 
 
 def _version() -> str:

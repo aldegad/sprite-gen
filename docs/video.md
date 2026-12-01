@@ -13,7 +13,8 @@ prompt (`video-edit`) and **asks again** for a generation a run left unfinished,
 by its `request_id` (`video-resume`).
 
 `--provider higgsfield` makes `video` and `video-resume` clips on Higgsfield instead
-([Higgsfield](#higgsfield)); everything else on this page is Grok's.
+([Higgsfield](#higgsfield)); everything else on this page is Grok's. `--provider antigravity`
+is refused: Antigravity makes pictures only ([gen](gen.md#antigravity--the-agy-cli-login)).
 
 No credential is shipped with this repository. You bring your own, in one of two
 forms, and every run reports which one it used.

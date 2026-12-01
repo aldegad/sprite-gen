@@ -436,15 +436,15 @@ class PassedPrompt:
                 **({"reason": self.reason} if self.reason else {})}
 
 
-def passed_prompt(asked: str, passed: list[str | None]) -> PassedPrompt:
-    """The verdict on the last image_gen call of `passed` (`_passed_prompts`), whose picture is the one kept: the
+def passed_prompt(asked: str, passed: list[str | None], *, tool: str = "image_gen") -> PassedPrompt:
+    """The verdict on the last call of `tool` in `passed` (`_passed_prompts`), whose picture is the one kept: the
     same text as `asked` (surrounding whitespace aside), other text, or unknown when the record does not hold it."""
     asked = asked.strip()
     if not passed:
-        return PassedPrompt(PASSED_UNKNOWN, len(asked), reason="no image_gen call in the session record")
+        return PassedPrompt(PASSED_UNKNOWN, len(asked), reason=f"no {tool} call in the session record")
     if passed[-1] is None:
         return PassedPrompt(PASSED_UNKNOWN, len(asked),
-                            reason="the image_gen call's prompt is not one string literal in the session record")
+                            reason=f"the {tool} call's prompt is not one string literal in the session record")
     last = passed[-1].strip()
     return PassedPrompt(PASSED_SAME if last == asked else PASSED_DIFFERS, len(asked), len(last))
 

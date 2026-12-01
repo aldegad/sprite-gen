@@ -34,7 +34,7 @@ from PIL import Image
 from sprite_gen.spec.runio import atomic_write_text
 from sprite_gen.gen.base import (PROVIDER_GROK, CodexUnavailableAsk, ask_codex_unavailable, child_asked,
                                  codex_unavailable_question, run_logged)
-from sprite_gen.gen.video import VIDEO_PROVIDERS
+from sprite_gen.gen.video import VIDEO_PROVIDERS, clip_provider
 from sprite_gen.gen.chroma import KEY_BACKGROUND_TEXT
 from sprite_gen.gen.facing import FACINGS, validate as validate_facing
 from sprite_gen.gen import handedness as handed_mod
@@ -1464,7 +1464,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--body-height", type=int, default=None, help="scale every state's loop so the standing height is this many px (video-loop --body-height): one value for the whole set keeps the character the same size across states")
     parser.add_argument("--decontam", choices=frames_mod.DECONTAM_MODES, default=frames_mod.DECONTAM_DEFAULT, help="passed to video-frames: auto (default) re-explains key-tinted edges with the subject's own colours where it applies; palette demands it; off keeps the matte as it is")
     parser.add_argument("--walk-start", choices=WALK_START_MODES, default="redraw", help="redraw (default): a front or back walk films from its base still redrawn mid-step (one image generation, `sprite-gen gen --ref base`, kept as walk-start.png) — from a standing still the clip model walks askew; as-given: film from the base still itself")
-    parser.add_argument("--video-provider", choices=VIDEO_PROVIDERS, default=PROVIDER_GROK,
+    parser.add_argument("--video-provider", type=clip_provider, choices=VIDEO_PROVIDERS, default=PROVIDER_GROK,
                         help="who makes every clip (sprite-gen video --provider): grok (default) or higgsfield; the side "
                              "view's facing is checked on Grok either way. Higgsfield's default model takes 4..15 s: "
                              "give --duration 4 or more")
