@@ -150,8 +150,10 @@ def test_a_call_writes_its_time_with_the_decimal_separator_the_binary_reads(monk
     assert asked == [written]
 
 
-def test_the_decimal_separator_is_a_point_where_the_platform_is_not_windows(monkeypatch):
-    monkeypatch.setattr(rife, "WINDOWS", False)
+@pytest.mark.parametrize("windows", [False, True])
+def test_the_decimal_separator_is_a_point_off_windows_even_where_a_test_says_windows(monkeypatch, windows):
+    monkeypatch.delattr(ctypes, "windll", raising=False)
+    monkeypatch.setattr(rife, "WINDOWS", windows)
     assert rife._decimal_point() == "."
 
 

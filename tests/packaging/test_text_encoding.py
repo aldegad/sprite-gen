@@ -98,7 +98,7 @@ PACKAGE = ROOT / "sprite_gen"
 # The child calls below, as written with each run of white space made one space (a line broken elsewhere keeps the
 # call; any other change to it does not).
 RIFE_CALL = ('subprocess.run( [str(binary), "-0", str(tmp / "a.png"), "-1", str(tmp / "b.png"), "-o", str(out), '
-             '"-s", at, "-m", str(model), *modes], capture_output=True, text=True, '
+             '"-s", at, "-m", str(model), *modes], capture_output=True, text=True, encoding="locale", '
              'timeout=CALL_TIMEOUT_SECONDS, env=binary_env(), )')
 NVIDIA_SMI_CALL = ('subprocess.run([smi, "--query-gpu=driver_version", "--format=csv,noheader"], capture_output=True, '
                    'text=True, timeout=30)')
@@ -117,9 +117,8 @@ LOCALE_READS = {
     ("sprite_gen/video/rife.py", RIFE_CALL):
         "rife-ncnn-vulkan writes in the locale's encoding: on Windows its wmain calls setlocale(LC_ALL, \"\") and "
         "prints its paths with fwprintf (src/main.cpp), in the code page, which is the encoding Python reads here; "
-        "elsewhere it prints its arguments' bytes. Under UTF-8 mode (PYTHONUTF8=1, and the default from Python 3.15 "
-        "by PEP 686) an encoding not named reads UTF-8 instead, and encoding=\"locale\" would keep the code page: that "
-        "waits for the next change to this file",
+        "elsewhere it prints its arguments' bytes. The call names encoding=\"locale\", which keeps the code page under "
+        "UTF-8 mode (PYTHONUTF8=1, and the default from Python 3.15 by PEP 686), where an encoding not named reads UTF-8",
     ("sprite_gen/video/rife_torch.py", NVIDIA_SMI_CALL):
         "nvidia-smi names no encoding for what it prints; the one value read is --query-gpu=driver_version, digits "
         "and dots, which every code page writes as ASCII and the locale's encoding reads as written",

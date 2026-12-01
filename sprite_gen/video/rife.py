@@ -609,7 +609,7 @@ def binary_env() -> dict[str, str]:
 def _decimal_point() -> str:
     """The decimal separator the binary reads its arguments with. On Windows its wmain calls setlocale(LC_ALL, ""), so it
     is the regional format's, a comma in many; elsewhere, or where Windows names none, a point."""
-    if not WINDOWS:
+    if not hasattr(ctypes, "windll"):  # the host itself, not WINDOWS, which a test sets on any host
         return "."
     text = ctypes.create_unicode_buffer(8)
     # NULL: LOCALE_NAME_USER_DEFAULT. A separator the call cannot give leaves the buffer empty.
@@ -630,7 +630,7 @@ def _call(binary: Path, model: Path, a: Image.Image, b: Image.Image, t: float, t
     try:
         proc = subprocess.run(
             [str(binary), "-0", str(tmp / "a.png"), "-1", str(tmp / "b.png"), "-o", str(out), "-s", at, "-m", str(model), *modes],
-            capture_output=True, text=True, timeout=CALL_TIMEOUT_SECONDS, env=binary_env(),
+            capture_output=True, text=True, encoding="locale", timeout=CALL_TIMEOUT_SECONDS, env=binary_env(),
         )
     except subprocess.TimeoutExpired as exc:
         raise RifeUnavailable(f"{binary.name} made no frame in {CALL_TIMEOUT_SECONDS} s and was stopped "
