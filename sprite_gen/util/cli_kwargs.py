@@ -5,7 +5,8 @@ Every verb whose `run` takes keyword arguments for the flags of its parser reads
 from Python and the same flags on the command line reach the verb as one `argparse.Namespace`: a flag
 left out takes the parser's default (an empty list for `nargs="*"`, None for a suppressed default), a
 required flag left out is a TypeError naming it, and a keyword the parser does not know is a TypeError
-naming it — never a value dropped or invented on the way.
+naming it — never a value dropped or invented on the way. Flags that write one value (`--audio` /
+`--no-audio`) take the first one's default when left out, as argparse does.
 """
 from __future__ import annotations
 
@@ -17,7 +18,9 @@ def namespace_from_kwargs(parser: argparse.ArgumentParser, kwargs: Mapping[str, 
     values: dict[str, object] = {}
     remaining = dict(kwargs)
     for action in parser._actions:
-        if action.dest == "help":
+        # Two flags on one value (`--audio` / `--no-audio`): the first reads it, given or its default, as argparse
+        # leaves it; the second's default must not write over it.
+        if action.dest == "help" or action.dest in values:
             continue
         default = [] if action.nargs == "*" else action.default
         if default is argparse.SUPPRESS:
