@@ -45,7 +45,7 @@ from sprite_gen.spec.runio import atomic_save_image, atomic_write_text, new_stag
 from sprite_gen.util.cli_kwargs import namespace_from_kwargs
 
 from . import chroma as chroma_mod
-from . import codex_provider, openai_provider, xai
+from . import codex_provider, higgsfield, openai_provider, xai
 from .base import QUALITIES, RESOLUTIONS, print_json
 from sprite_gen.util.console import utf8_streams
 
@@ -55,8 +55,9 @@ COMPOSITIONS: dict[str, dict[str, str]] = {
     "poster": {"aspect_ratio": "2:3", "picture": "poster", "frame": "Tall 2:3 composition"},
 }
 KEY_CHOICES = ("auto", *logo_matte.KEYS)
-SUBSCRIPTION_AUTH = (codex_provider.AUTH_SOURCE_LOGIN, xai.AUTH_SOURCE_GROK_LOGIN)
-PER_CALL_AUTH = (codex_provider.AUTH_SOURCE_API_KEY, xai.AUTH_SOURCE_API_KEY, openai_provider.AUTH_SOURCE_API_KEY)
+SUBSCRIPTION_AUTH = (codex_provider.AUTH_SOURCE_LOGIN, xai.AUTH_SOURCE_GROK_LOGIN, higgsfield.AUTH_SOURCE_LOGIN)
+PER_CALL_AUTH = (codex_provider.AUTH_SOURCE_API_KEY, xai.AUTH_SOURCE_API_KEY, openai_provider.AUTH_SOURCE_API_KEY,
+                 higgsfield.AUTH_SOURCE_API_KEY)
 READ_LABEL = "logo text check"
 READ_PROMPT = (
     "Read the lettering in the attached image exactly as it is spelled, letter by letter. Return only JSON "
