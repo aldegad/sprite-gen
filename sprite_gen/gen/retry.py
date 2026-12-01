@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """When a provider request that got an answer is sent again, and how long it waits first — one rule
 for every direct provider call: the Anthropic transport of `pixel-draw`, the OpenAI and Grok image
-calls of `gen`, the facing check, and the clip requests and polls of `video`.
+calls of `gen`, the facing check, the clip requests and polls of `video`, and Higgsfield's
+API-key route (`higgsfield`).
 
 A POST that was answered is sent again only when its provider documents that answer as a refusal
 of the request before it was taken (`UNTAKEN`): the request made nothing, so asking again buys
@@ -31,6 +32,10 @@ What the providers say, read 2026-10-13:
 - xAI (docs.x.ai/developers/debugging, /developers/rate-limits): 429 "You are sending requests
   too frequently and have reached the rate limit" — "Implement exponential backoff". It
   documents no 5xx.
+- Higgsfield (docs.higgsfield.ai/docs/concepts/rate-limits, /concepts/errors, read 2026-12-01):
+  429 `account_queue_full` or an endpoint limit — "nothing is created or charged", ask again
+  after `Retry-After`. Not sent again: 403 "Insufficient balance" (add funds first), 500 and
+  503, which it says to retry later without saying the request was not taken.
 
 The wait: the `retry-after` the answer carries, when it is one this run will wait for
 (`RETRY_AFTER_MAX_SECONDS`; a longer one is not waited out early — the request is not sent
@@ -68,12 +73,14 @@ UNTAKEN: dict[str, frozenset[int]] = {
     address.ANTHROPIC: frozenset({429, 500, 529}),
     address.OPENAI: frozenset({429, 503}),
     address.XAI: frozenset({429}),
+    address.HIGGSFIELD: frozenset({429}),
 }
 ACT_FIRST: dict[str, frozenset[str]] = {
     address.ANTHROPIC: frozenset({"enforced_spend_limit_reached"}),
     address.OPENAI: frozenset({"credit_balance_exhausted", "organization_spend_limit_exceeded",
                          "project_spend_limit_exceeded", "organization_usage_limit_exceeded", "insufficient_quota"}),
     address.XAI: frozenset(),
+    address.HIGGSFIELD: frozenset(),
 }
 GET_AGAIN = frozenset({429, 500, 502, 503, 504, 529})
 

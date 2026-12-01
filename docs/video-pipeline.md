@@ -737,6 +737,10 @@ when any item failed.
 A front or back walk films from its base redrawn mid-step (`--walk-start redraw`, default; one
 image generation each, `--still-provider` picks the provider; see §2). See [loop repair](loop-repair.md) section 4.
 
+`--video-provider higgsfield` (and `--video-model`) makes every clip with `sprite-gen video
+--provider higgsfield`; its default model takes 4 to 15 s, so give `--duration 4` or more
+([video.md](video.md#higgsfield)).
+
 ### Play modes
 
 `--play` gives how a motion plays as a value of the request, and `--motion` gives the

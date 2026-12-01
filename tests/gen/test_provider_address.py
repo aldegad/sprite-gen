@@ -37,6 +37,7 @@ DEFAULTS = {
     "openai": ("SPRITE_GEN_OPENAI_BASE_URL", "https://api.openai.com/v1"),
     "xai": ("SPRITE_GEN_XAI_BASE_URL", "https://api.x.ai/v1"),
     "anthropic": ("SPRITE_GEN_ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1"),
+    "higgsfield": ("SPRITE_GEN_HIGGSFIELD_BASE_URL", "https://api.higgsfield.ai"),
 }
 
 

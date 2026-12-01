@@ -3,8 +3,9 @@
 
 Single source of truth for provider-backed image generation: codex (`image_gen`,
 the ChatGPT login; an API-key login bills per call and says so), grok (Imagine, the
-Grok login; XAI_API_KEY only without one, billed per call and said) and openai
-(Images REST, OPENAI_API_KEY).
+Grok login; XAI_API_KEY only without one, billed per call and said), openai
+(Images REST, OPENAI_API_KEY) and higgsfield (the `higgsfield` CLI login; its REST
+API key only without one, billed per call and said; `higgsfield_provider`).
 One call = prompt (+ optional refs) -> one verified raw PNG, with an optional
 deterministic transparent chroma post-process. The general `image-gen` skill is a
 thin shuttle over `sprite-gen gen`.
@@ -23,11 +24,11 @@ environment changes no route by itself.
 Transparency is a per-provider strategy (`Provider.transparency`, declared once
 in each adapter): codex `image_gen` and openai (`background: transparent`) return a
 genuinely transparent PNG when asked (`native`), grok Imagine cannot and is keyed
-out of a chroma background (`chroma`). `--transparent` follows the provider's
-strategy unless `--alpha-mode` overrides it.
+out of a chroma background (`chroma`), as higgsfield keys every model it runs.
+`--transparent` follows the provider's strategy unless `--alpha-mode` overrides it.
 
 CLI:
-    sprite-gen gen --provider codex|grok|openai --prompt "..." --out DEST.png
+    sprite-gen gen --provider codex|grok|openai|higgsfield --prompt "..." --out DEST.png
         [--ref REF.png ...] [--transparent [--alpha-mode auto|native|chroma]
         [--chroma-key magenta|green]] [--white-check CHECK.png] [--model ID]
         [--aspect-ratio 1:1] [--quality low|medium|high|xhigh|max|auto]
@@ -62,6 +63,7 @@ from .base import (
     CODEX_UNAVAILABLE_EXIT,
     PROVIDER_CODEX,
     PROVIDER_GROK,
+    PROVIDER_HIGGSFIELD,
     PROVIDER_OPENAI,
     QUALITIES,
     RESOLUTIONS,
@@ -79,10 +81,11 @@ from .base import (
 )
 from .codex_provider import CodexProvider
 from .grok_provider import GrokProvider
+from .higgsfield_provider import HiggsfieldProvider
 from .openai_provider import OpenAIProvider
 from sprite_gen.util.console import utf8_streams
 
-PROVIDERS = (PROVIDER_CODEX, PROVIDER_GROK, PROVIDER_OPENAI)
+PROVIDERS = (PROVIDER_CODEX, PROVIDER_GROK, PROVIDER_OPENAI, PROVIDER_HIGGSFIELD)
 # `--alpha-mode`: `auto` reads the provider's declared strategy (the SSoT);
 # `native` / `chroma` force one. Forcing `native` on a chroma-only provider fails
 # loud — a strategy the backend cannot execute is not a fallback candidate.
@@ -223,6 +226,8 @@ def _make_provider(name: str, *, keep_session: bool):
         return GrokProvider()
     if name == PROVIDER_OPENAI:
         return OpenAIProvider()
+    if name == PROVIDER_HIGGSFIELD:
+        return HiggsfieldProvider()
     raise SystemExit(f"gen: unknown provider {name!r}; expected one of {', '.join(PROVIDERS)}")
 
 
@@ -464,6 +469,10 @@ def generate_image(
             raise SystemExit(f"gen: reference image not found: {ref}")
 
     backend = _make_provider(provider, keep_session=keep_session)
+    if refs and facing is not None and getattr(backend, "vision", True) is False:
+        # before the provider is called: the check reads the result back, and a paid image must not end in this
+        raise SystemExit(f"gen: --facing with --ref checks the result's facing with a vision call, and {backend.name} "
+                         "has none; drop --facing, or generate with codex, grok or openai")
     # Decided before the model runs: the strategy shapes the transport prompt
     # (native asks for alpha) and the post-process (chroma keys it out).
     strategy: str | None = None
@@ -747,22 +756,25 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
             f"asks (exit {CODEX_UNAVAILABLE_EXIT}) or runs what was chosen for that "
             f"(`sprite-gen defaults save --codex-unavailable`, {CODEX_UNAVAILABLE_ENV}). "
             "codex and grok run on a subscription login; openai is for servers and SaaS "
-            "and is billed per call on OPENAI_API_KEY, so it runs only when chosen"
+            "and is billed per call on OPENAI_API_KEY, so it runs only when chosen; higgsfield runs on "
+            "the `higgsfield` CLI login, or without one on HF_API_KEY_ID/HF_API_KEY_SECRET, billed per call"
         ),
     )
     parser.add_argument("--prompt")
     parser.add_argument("--prompt-file", type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--ref", action="append", type=Path, default=[], help="reference image (repeatable)")
-    parser.add_argument("--model")
-    parser.add_argument("--aspect-ratio", help="grok and openai, e.g. 1:1 16:9 9:16 (openai maps it to a gpt-image size; codex ignores it)")
+    parser.add_argument("--model", help="the provider's model; on higgsfield a CLI job type (`higgsfield model list "
+                        "--image`, default gpt_image_2_6) or, on the API key, a documented endpoint")
+    parser.add_argument("--aspect-ratio", help="grok, openai and higgsfield, e.g. 1:1 16:9 9:16 (openai maps it to a gpt-image size; higgsfield sends it when the model takes it; codex ignores it)")
     parser.add_argument(
         "--quality",
         choices=QUALITIES,
         default=None,
         help=(
             "rendering effort billed for this image; openai carries the whole range "
-            "(low..max, auto = the model decides) and grok takes low / medium / auto. "
+            "(low..max, auto = the model decides) and grok takes low / medium / auto; "
+            "higgsfield sends it to a model that declares it (gpt_image_2_6: the whole range). "
             "Omitted = the provider's own default. A provider that cannot honour the "
             "level fails instead of downgrading it"
         ),
@@ -774,7 +786,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         help=(
             "output size tier, priced together with --quality: grok Imagine's "
             "1k / 1.5k / 2k (tier names, not pixel counts — 1.5k renders 1408px at 1:1). "
-            "Omitted = the provider's own default (grok: 1k). openai sizes from "
+            "Omitted = the provider's own default (grok: 1k). higgsfield sends it to a "
+            "model that declares that tier. openai sizes from "
             "--aspect-ratio and codex from neither, so both refuse this flag "
             "instead of ignoring it"
         ),
@@ -785,7 +798,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         help=(
             "publish a transparent RGBA PNG using the provider's transparency strategy: "
             "codex asks image_gen for real alpha and openai asks for background=transparent (native), "
-            "grok is keyed out of a chroma background"
+            "grok and higgsfield are keyed out of a chroma background"
         ),
     )
     parser.add_argument(
