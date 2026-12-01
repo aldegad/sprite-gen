@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Video generation through Grok Imagine (xAI `/v1/videos/*`).
+"""Video generation through Grok Imagine (xAI `/v1/videos/*`), or Higgsfield with `--provider higgsfield`.
 
 One call = one verified mp4 on disk. This is the engine module behind the
 sprite-gen skill's standalone `video`, `video-extend`, `video-edit` and `video-resume`
@@ -37,6 +37,16 @@ HTTP 400 on Zero-Data-Retention teams; this direct call is what works).
 
 Truth is the mp4 bytes on disk (`ftyp` box verified), never the API's status
 string. Tokens and download URLs are never printed or written to the report.
+
+`--provider higgsfield` makes the clip of `video` and asks again in `video-resume` on Higgsfield instead
+(`higgsfield`: its CLI login first, its API key only without one): `--image` is the start frame, `--last-frame`
+the end frame and `--reference` the reference images, each sent only to a model that declares it, and
+`--duration`, `--resolution`, `--aspect-ratio` and `--audio`/`--no-audio` only when given and only to a model that
+takes them — anything else is refused before the clip is bought. The default model is the CLI's
+`seedance_2_0_mini`, or on the key the documented Seedance 2.0 endpoint for the mode. The published mp4 is the same
+`ftyp`-checked file in the same report, so `video-frames`, `video-loop` and `video-cycle-align` read it as any clip.
+`video-extend` and `video-edit` stay Grok's (`--provider higgsfield` is refused there), and so does the
+`--direction side` facing check, which asks Grok about the still before the clip.
 """
 
 from __future__ import annotations
@@ -60,9 +70,9 @@ from typing import Any, Callable
 
 from sprite_gen.spec.runio import atomic_write_text, refuse_overlap
 from sprite_gen.util.cli_kwargs import namespace_from_kwargs
-from . import address, prompt_parts, refusal, retry
+from . import address, higgsfield, prompt_parts, refusal, retry
 from . import handedness as handed_mod
-from .base import PROVIDER_GROK, announce_api_billing, print_json
+from .base import PROVIDER_ANTIGRAVITY, PROVIDER_GROK, PROVIDER_HIGGSFIELD, announce_api_billing, print_json
 from .facing import FACINGS, validate as validate_facing
 from sprite_gen.video import facing as facing_mod
 from .xai import (
@@ -74,6 +84,15 @@ from .xai import (
 from sprite_gen.util.console import utf8_streams
 
 DEFAULT_MODEL = "grok-imagine-video-1.5"
+# Who makes the clip: `--provider`, grok unless named. The report names it by these words.
+VIDEO_PROVIDERS = (PROVIDER_GROK, PROVIDER_HIGGSFIELD)
+REPORT_PROVIDER = {PROVIDER_GROK: "grok-imagine", PROVIDER_HIGGSFIELD: "higgsfield"}
+# An image provider (`gen`) someone may name for a clip, and what it is told.
+ANTIGRAVITY_NO_CLIPS = ("the Antigravity CLI makes and edits pictures only and has no video tool; make the clip with "
+                        f"{' or '.join(VIDEO_PROVIDERS)}")
+# What a grok clip is asked for when the flag is not given; a higgsfield clip sends neither then (the model's own).
+GROK_DURATION_DEFAULT = 6
+GROK_RESOLUTION_DEFAULT = "720p"
 # Extension and editing: the API rejects the 1.5 model on both endpoints, so the
 # verbs force the classic model and offer no --model flag (2026-09-13 measurement).
 CLASSIC_MODEL = "grok-imagine-video"
@@ -146,8 +165,9 @@ class GenerationUnfinished(SystemExit):
     def __init__(self, message: str, *, verb: str, request_id: str, auth_source: str, model: Any, out: Path,
                  polls: int, polls_refused: int, polls_unanswered: int, last_http: int | None, last_status: Any,
                  last_error: str | None, elapsed_seconds: float, downloads: int = 0,
-                 last_download: dict[str, Any] | None = None) -> None:
+                 last_download: dict[str, Any] | None = None, provider: str = REPORT_PROVIDER[PROVIDER_GROK]) -> None:
         super().__init__(message)
+        self.provider = provider
         self.verb = verb
         self.request_id = request_id
         self.auth_source = auth_source
@@ -166,7 +186,7 @@ class GenerationUnfinished(SystemExit):
     def to_dict(self) -> dict[str, Any]:
         return {
             "kind": "sprite-gen-video-unfinished",
-            "provider": "grok-imagine",
+            "provider": self.provider,
             "verb": self.verb,
             "auth_source": self.auth_source,
             "model": self.model,
@@ -296,16 +316,17 @@ class VideoRequest:
     image: Path | None
     prompt: str
     out: Path
-    duration: int = 6
-    resolution: str = "720p"
+    duration: int | None = GROK_DURATION_DEFAULT  # None on higgsfield: the model's own
+    resolution: str | None = GROK_RESOLUTION_DEFAULT  # None on higgsfield: the model's own
     aspect_ratio: str | None = None
-    model: str = DEFAULT_MODEL
+    model: str | None = DEFAULT_MODEL  # None on higgsfield: `higgsfield.default_model`
     generate_audio: bool | None = None  # None = API default
     last_frame: Path | None = None
     reference_images: list[Path] = field(default_factory=list)
     direction: str | None = None
     facing: str = "right"
     facing_fix: str = "none"
+    provider: str = PROVIDER_GROK
 
     @property
     def mode(self) -> str:
@@ -345,6 +366,7 @@ class ResumeRequest:
 
     request_id: str
     out: Path
+    provider: str = PROVIDER_GROK
 
 
 @dataclass
@@ -374,11 +396,12 @@ class VideoResult:
     extra: dict[str, Any] = field(default_factory=dict)
     facing: dict[str, Any] | None = None
     held: dict[str, Any] | None = None  # the published clip read for a picture shown again (`read_held`), by the CLI
+    provider: str = REPORT_PROVIDER[PROVIDER_GROK]
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "kind": "sprite-gen-video-report",
-            "provider": "grok-imagine",
+            "provider": self.provider,
             "auth_source": self.auth_source,
             "model": self.model,
             "mode": self.mode,
@@ -598,9 +621,10 @@ class _Published:
     elapsed_seconds: float
 
 
-def _ask_again(request_id: str, out: Path) -> str:
+def _ask_again(request_id: str, out: Path, provider: str = PROVIDER_GROK) -> str:
     # `request_id=<id>` is what a caller reads the request off the line by; the command is the same ask.
-    return (f"ask for request_id={request_id} again with `sprite-gen video-resume --request-id "
+    named = "" if provider == PROVIDER_GROK else f" --provider {provider}"
+    return (f"ask for request_id={request_id} again with `sprite-gen video-resume{named} --request-id "
             f"{shlex.quote(request_id)} --out {shlex.quote(str(out))}` instead of submitting a new request; "
             "nothing was written")
 
@@ -863,7 +887,11 @@ def generate_video(
     sleep: Callable[[float], None] | None = None,
     poll_timeout: float | None = None,
 ) -> VideoResult:
-    """Generate one clip (`/videos/generations`) and return a VideoResult. Raises SystemExit on any failure."""
+    """Generate one clip (`/videos/generations`, or Higgsfield's `request.provider`) and return a VideoResult.
+    Raises SystemExit on any failure."""
+    if request.provider == PROVIDER_HIGGSFIELD:
+        return _generate_higgsfield(request, credential=credential, sleep=sleep, poll_timeout=poll_timeout)
+    _only_grok_from_here("video", request.provider)
     # Late-bound so a test that monkeypatches the module-level transport never
     # reaches the network through a default captured at definition time.
     call = call or http_json
@@ -1069,6 +1097,14 @@ def edit_video(
     )
 
 
+def _only_grok_from_here(verb: str, provider: str) -> None:
+    """Past Higgsfield's branch the request is Grok's, so any other name is refused, antigravity with why."""
+    if provider == PROVIDER_ANTIGRAVITY:
+        raise SystemExit(f"{verb}: --provider {provider}: {ANTIGRAVITY_NO_CLIPS}")
+    if provider != PROVIDER_GROK:
+        raise SystemExit(f"{verb}: unknown --provider {provider!r}; expected one of {', '.join(VIDEO_PROVIDERS)}")
+
+
 def resume_video(
     request: ResumeRequest,
     *,
@@ -1092,6 +1128,9 @@ def resume_video(
             f"video-resume: --request-id takes the request_id an unfinished run named (letters, digits, '.', '_', '-'), "
             f"got {request.request_id!r}"
         )
+    if request.provider == PROVIDER_HIGGSFIELD:
+        return _resume_higgsfield(request_id, request.out, credential=credential, sleep=sleep, poll_timeout=poll_timeout)
+    _only_grok_from_here("video-resume", request.provider)
     credential = credential or resolve_credential()
     out = request.out.expanduser().resolve()
     published = _poll_publish(
@@ -1106,6 +1145,126 @@ def resume_video(
     )
 
 
+def _validate_higgsfield(request: VideoRequest) -> None:
+    """What `video` checks of every request before Higgsfield is asked anything: the rest is the model's own
+    declaration (`higgsfield.params_for`, `higgsfield.check_media`)."""
+    validate_facing(request.facing, request.facing_fix)
+    if request.direction not in (None, *handed_mod.VIEWS):
+        raise SystemExit("video: --direction must be side, front, back, front_diagonal or back_diagonal")
+    if request.facing_fix not in facing_mod.FIXES:
+        raise SystemExit("video: --facing-fix must be mirror or none")
+    if request.direction == handed_mod.VIEW_SIDE:
+        raise SystemExit("video: --direction side checks the still's facing on Grok before the clip is bought, and "
+                         "--provider higgsfield calls no Grok; check the still first (`sprite-gen gen --direction "
+                         "side`, or `video-set`, which checks it on Grok) and drop --direction")
+    if not request.prompt.strip():
+        raise SystemExit("video: empty prompt; pass --prompt or --prompt-file")
+    if request.image is None and request.last_frame is None and not request.reference_images:
+        raise SystemExit("video: nothing to animate — pass --image, --last-frame and/or --reference")
+    for flag, paths in (("--image", [request.image]), ("--last-frame", [request.last_frame]),
+                        ("--reference", request.reference_images)):
+        for path in paths:
+            if path is not None:
+                _require_still(path, flag)
+
+
+def _publish_clip(data: bytes, out: Path) -> None:
+    """The clip staged beside `--out` and swapped in, as every clip is published."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    staged = _staged(out)
+    staged.write_bytes(data)
+    os.replace(staged, out)
+
+
+def _higgsfield_unfinished(verb: str, stopped: higgsfield.JobUnfinished, *, model: Any, out: Path,
+                           auth_source: str) -> GenerationUnfinished:
+    """A Higgsfield job this run left: the same unfinished report and resume line a grok one gets."""
+    made = "the clip is made and may be billed" if stopped.made else "it may still finish and be billed"
+    return GenerationUnfinished(
+        f"{verb}: generation {stopped.job_id} {stopped.said}; {made} — "
+        f"{_ask_again(stopped.job_id, out, PROVIDER_HIGGSFIELD)}",
+        verb=verb, request_id=stopped.job_id, auth_source=auth_source, model=model, out=out, polls=stopped.polls,
+        polls_refused=0, polls_unanswered=0, last_http=None, last_status=stopped.status, last_error=stopped.error,
+        elapsed_seconds=stopped.elapsed_seconds, downloads=1 if stopped.made else 0,
+        provider=REPORT_PROVIDER[PROVIDER_HIGGSFIELD])
+
+
+def _higgsfield_clip(verb: str, job: higgsfield.Job, *, out: Path, auth_source: str) -> None:
+    """The job's bytes published at `out` when they are an mp4; a made job whose bytes are not one is unfinished."""
+    if not _is_mp4(job.data):
+        raise GenerationUnfinished(
+            f"{verb}: generation {job.id} is done, but its download brought {len(job.data)} bytes that are not an mp4 "
+            f"(no ftyp box); the clip is made and may be billed — {_ask_again(job.id, out, PROVIDER_HIGGSFIELD)}",
+            verb=verb, request_id=job.id, auth_source=auth_source, model=job.model, out=out, polls=job.polls,
+            polls_refused=0, polls_unanswered=0, last_http=None, last_status=higgsfield.DONE, last_error=None,
+            elapsed_seconds=job.elapsed_seconds, downloads=1,
+            last_download={"http": None, "error": "not an mp4 (no ftyp box)", "bytes": len(job.data)},
+            provider=REPORT_PROVIDER[PROVIDER_HIGGSFIELD])
+    _publish_clip(job.data, out)
+
+
+def _generate_higgsfield(request: VideoRequest, *, credential: Any = None, sleep: Callable[[float], None] | None = None,
+                         poll_timeout: float | None = None) -> VideoResult:
+    verb = "video"
+    _validate_higgsfield(request)
+    credential = credential or higgsfield.resolve_credential(who=verb)
+    out = request.out.expanduser().resolve()
+    image, last_frame = _resolved(request.image), _resolved(request.last_frame)
+    references = [path.expanduser().resolve() for path in request.reference_images]
+    model = request.model or higgsfield.default_model(credential, higgsfield.KIND_VIDEO, refs=bool(references))
+    spec = higgsfield.model_spec(credential, model, higgsfield.KIND_VIDEO, who=verb)
+    audio = None if request.generate_audio is None else ("--audio" if request.generate_audio else "--no-audio")
+    params = higgsfield.params_for(spec, [("duration", "--duration", request.duration),
+                                          ("resolution", "--resolution", request.resolution),
+                                          ("aspect_ratio", "--aspect-ratio", request.aspect_ratio),
+                                          ("generate_audio", audio or "", request.generate_audio)], who=verb)
+    media = {higgsfield.ROLE_START: [image] if image else [], higgsfield.ROLE_END: [last_frame] if last_frame else [],
+             higgsfield.ROLE_REFS: references}
+    higgsfield.check_media(spec, media, {higgsfield.ROLE_START: "--image", higgsfield.ROLE_END: "--last-frame",
+                                         higgsfield.ROLE_REFS: "--reference"}, who=verb)
+    higgsfield.announce(credential, verb, spec, params)
+    try:
+        job = higgsfield.run_job(credential, spec, request.prompt, params, media,
+                                 timeout=POLL_TIMEOUT_SECONDS if poll_timeout is None else poll_timeout, who=verb,
+                                 sleep=sleep)
+    except higgsfield.JobUnfinished as stopped:
+        raise _higgsfield_unfinished(verb, stopped, model=spec.name, out=out, auth_source=credential.source) from None
+    _higgsfield_clip(verb, job, out=out, auth_source=credential.source)
+    inputs: dict[str, Any] = {}
+    if image is not None:
+        inputs["image"] = str(image)
+    if last_frame is not None:
+        inputs["last_frame"] = str(last_frame)
+    if references:
+        inputs["reference_images"] = [str(path) for path in references]
+    return VideoResult(
+        out=out, bytes=len(job.data), model=job.model or spec.name, request_id=job.id, auth_source=credential.source,
+        elapsed_seconds=job.elapsed_seconds, polls=job.polls, duration_requested=request.duration, host=job.host,
+        image=image, prompt=request.prompt, resolution=request.resolution, aspect_ratio=request.aspect_ratio,
+        generate_audio=request.generate_audio, mode=request.mode, inputs=inputs,
+        extra={"transport": job.transport, "params": params}, provider=REPORT_PROVIDER[PROVIDER_HIGGSFIELD],
+    )
+
+
+def _resume_higgsfield(request_id: str, out: Path, *, credential: Any = None,
+                       sleep: Callable[[float], None] | None = None, poll_timeout: float | None = None) -> VideoResult:
+    verb = "video-resume"
+    credential = credential or higgsfield.resolve_credential(who=verb)
+    out = out.expanduser().resolve()
+    try:
+        job = higgsfield.wait_job(credential, request_id, higgsfield.KIND_VIDEO,
+                                  timeout=POLL_TIMEOUT_SECONDS if poll_timeout is None else poll_timeout, who=verb,
+                                  sleep=sleep)
+    except higgsfield.JobUnfinished as stopped:
+        raise _higgsfield_unfinished(verb, stopped, model=None, out=out, auth_source=credential.source) from None
+    _higgsfield_clip(verb, job, out=out, auth_source=credential.source)
+    return VideoResult(
+        out=out, bytes=len(job.data), model=job.model, request_id=job.id, auth_source=credential.source,
+        elapsed_seconds=job.elapsed_seconds, polls=job.polls, duration_requested=None, host=job.host,
+        mode=MODE_RESUME, extra={"transport": job.transport}, provider=REPORT_PROVIDER[PROVIDER_HIGGSFIELD],
+    )
+
+
 def _add_prompt_and_report(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--prompt")
     parser.add_argument("--prompt-file", type=Path)
@@ -1113,7 +1272,22 @@ def _add_prompt_and_report(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--report", type=Path, help="write the sprite-gen-video-report JSON here")
 
 
+def clip_provider(name: str) -> str:
+    """A clip provider's name as a flag takes it, before its choices: antigravity is told why it is not one."""
+    if name == PROVIDER_ANTIGRAVITY:
+        raise argparse.ArgumentTypeError(ANTIGRAVITY_NO_CLIPS)
+    return name
+
+
+def _add_provider(parser: argparse.ArgumentParser, help: str) -> None:
+    parser.add_argument("--provider", type=clip_provider, choices=VIDEO_PROVIDERS, default=PROVIDER_GROK, help=help)
+
+
 def add_arguments(parser: argparse.ArgumentParser) -> None:
+    _add_provider(parser, f"who makes the clip: grok (default, {DEFAULT_MODEL}) or higgsfield (the `higgsfield` CLI "
+                          f"login, else HF_API_KEY_ID/HF_API_KEY_SECRET billed per call; default model "
+                          f"{higgsfield.DEFAULT_VIDEO_MODEL}). On higgsfield every flag below goes only to a model "
+                          "that takes it, and is refused otherwise")
     parser.add_argument("--direction", choices=handed_mod.VIEWS, help="sprite view; side opts into facing inspection before video generation")
     parser.add_argument("--facing", choices=FACINGS, default="right", help="with --direction side: required direction (default right)")
     parser.add_argument("--facing-fix", choices=facing_mod.FIXES, default="none", help="with --direction side: record only (none, default), or opt into mirror")
@@ -1125,16 +1299,26 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
              f"({DEFAULT_MODEL} only, {REFERENCE_MAX_RESOLUTION} max)",
     )
     _add_prompt_and_report(parser)
-    parser.add_argument("--duration", type=int, default=6, help=f"seconds, {DURATION_MIN}..{DURATION_MAX} (default 6)")
-    parser.add_argument("--resolution", choices=RESOLUTIONS, default="720p")
+    parser.add_argument("--duration", type=int, default=None,
+                        help=f"seconds; grok {DURATION_MIN}..{DURATION_MAX} (default {GROK_DURATION_DEFAULT}); "
+                             "higgsfield: the model's own range and default (seedance_2_0_mini 4..15)")
+    parser.add_argument("--resolution", choices=RESOLUTIONS, default=None,
+                        help=f"grok default {GROK_RESOLUTION_DEFAULT}; higgsfield: the model's own default")
     parser.add_argument("--aspect-ratio", choices=ASPECT_RATIOS, default=None, help="default: the still's own ratio")
-    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--model", default=None,
+                        help=f"grok default {DEFAULT_MODEL}; higgsfield: a CLI job type (`higgsfield model list "
+                             f"--video`, default {higgsfield.DEFAULT_VIDEO_MODEL}), or on the API key a documented "
+                             "endpoint")
     audio = parser.add_mutually_exclusive_group()
     audio.add_argument("--audio", dest="generate_audio", action="store_true", default=None, help="ask for generated audio")
     audio.add_argument("--no-audio", dest="generate_audio", action="store_false", help="silent clip")
 
 
+GROK_ONLY = "grok only: sprite-gen extends and edits clips on Grok Imagine; higgsfield is refused"
+
+
 def add_extend_arguments(parser: argparse.ArgumentParser) -> None:
+    _add_provider(parser, GROK_ONLY)
     parser.add_argument("--video", required=True, type=Path, help=f"the mp4 to continue ({EXTEND_INPUT_SECONDS[0]:g}..{EXTEND_INPUT_SECONDS[1]:g} s)")
     _add_prompt_and_report(parser)
     parser.add_argument(
@@ -1145,11 +1329,13 @@ def add_extend_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def add_edit_arguments(parser: argparse.ArgumentParser) -> None:
+    _add_provider(parser, GROK_ONLY)
     parser.add_argument("--video", required=True, type=Path, help=f"the mp4 to edit (at most {EDIT_INPUT_MAX_SECONDS} s)")
     _add_prompt_and_report(parser)
 
 
 def add_resume_arguments(parser: argparse.ArgumentParser) -> None:
+    _add_provider(parser, "who took the request: grok (default) or higgsfield, as the unfinished run's line names it")
     parser.add_argument("--request-id", required=True,
                         help="the request_id an unfinished video / video-extend / video-edit / video-resume run named")
     parser.add_argument("--out", required=True, type=Path, help="destination .mp4")
@@ -1190,14 +1376,18 @@ def _publish_report(args: argparse.Namespace, make: Callable[[], VideoResult], *
 
 
 def _run(args: argparse.Namespace) -> int:
+    provider = args.provider or PROVIDER_GROK
+    grok = provider == PROVIDER_GROK
     request = VideoRequest(
         image=args.image,
         prompt=_read_prompt(args),
         out=args.out,
-        duration=args.duration,
-        resolution=args.resolution,
+        # grok asks for what it always asked for when the flag is not given; higgsfield sends nothing then
+        duration=args.duration if args.duration is not None or not grok else GROK_DURATION_DEFAULT,
+        resolution=args.resolution or (GROK_RESOLUTION_DEFAULT if grok else None),
         aspect_ratio=args.aspect_ratio,
-        model=args.model,
+        model=args.model or (DEFAULT_MODEL if grok else None),
+        provider=provider,
         generate_audio=args.generate_audio,
         last_frame=args.last_frame,
         reference_images=list(args.reference_images or []),
@@ -1206,18 +1396,27 @@ def _run(args: argparse.Namespace) -> int:
     return _publish_report(args, lambda: generate_video(request), verb="video")
 
 
+def _grok_only(args: argparse.Namespace, verb: str) -> None:
+    if (args.provider or PROVIDER_GROK) != PROVIDER_GROK:
+        raise SystemExit(f"{verb}: --provider {args.provider} is not supported here: sprite-gen extends and edits clips "
+                         f"on Grok Imagine only ({CLASSIC_MODEL}); make a new clip with `sprite-gen video --provider "
+                         f"{args.provider}` instead")
+
+
 def _run_extend(args: argparse.Namespace) -> int:
+    _grok_only(args, "video-extend")
     request = ExtendRequest(video=args.video, prompt=_read_prompt(args), out=args.out, duration=args.duration)
     return _publish_report(args, lambda: extend_video(request), reads={"--video": request.video}, verb="video-extend")
 
 
 def _run_edit(args: argparse.Namespace) -> int:
+    _grok_only(args, "video-edit")
     request = EditRequest(video=args.video, prompt=_read_prompt(args), out=args.out)
     return _publish_report(args, lambda: edit_video(request), reads={"--video": request.video}, verb="video-edit")
 
 
 def _run_resume(args: argparse.Namespace) -> int:
-    request = ResumeRequest(request_id=args.request_id, out=args.out)
+    request = ResumeRequest(request_id=args.request_id, out=args.out, provider=args.provider or PROVIDER_GROK)
     return _publish_report(args, lambda: resume_video(request), verb="video-resume")
 
 

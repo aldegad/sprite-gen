@@ -9,11 +9,17 @@ on top of it. Stages are idempotent — an item whose
 clip already exists reuses it unless `--force` — and a failure stops only that
 item, never the batch. The batch ends with `set.report.json` and `table.md`; an
 item that failed is listed with its stage and error, never silently dropped.
+
+`--video-provider higgsfield` (and `--video-model`) makes every clip with `sprite-gen video --provider higgsfield`;
+the side view's facing is still checked on Grok before its clip (`facing.prepare_still`), and every later stage reads
+the clip as it reads a Grok one. Its default model takes 4..15 s, so the set's 3 s default is refused there before
+anything is bought: give `--duration 4` or a model that takes shorter clips.
 """
 
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import sys
@@ -26,8 +32,9 @@ from typing import Any, Callable
 from PIL import Image
 
 from sprite_gen.spec.runio import atomic_write_text
-from sprite_gen.gen.base import (CodexUnavailableAsk, ask_codex_unavailable, child_asked, codex_unavailable_question,
-                                 run_logged)
+from sprite_gen.gen.base import (PROVIDER_GROK, CodexUnavailableAsk, ask_codex_unavailable, child_asked,
+                                 codex_unavailable_question, run_logged)
+from sprite_gen.gen.video import VIDEO_PROVIDERS, clip_provider
 from sprite_gen.gen.chroma import KEY_BACKGROUND_TEXT
 from sprite_gen.gen.facing import FACINGS, validate as validate_facing
 from sprite_gen.gen import handedness as handed_mod
@@ -659,10 +666,17 @@ def walk_start_prompt(direction: str, key: str | None = None, handed: list[Hande
     return parts.text
 
 
-def run_video_cli(image: Path, prompt: str, out: Path, report: Path, *, duration: int, resolution: str, log: Path, last_frame: Path | None = None) -> int:
+def run_video_cli(image: Path, prompt: str, out: Path, report: Path, *, duration: int, resolution: str, log: Path,
+                  last_frame: Path | None = None, provider: str | None = None, model: str | None = None) -> int:
+    """One `sprite-gen video` clip, its output in `log`. `provider` and `model` are named only when given, so a grok
+    set runs the command it always ran."""
     cmd = [sys.executable, "-m", "sprite_gen.gen.video", "--image", str(image), "--prompt", prompt, "--out", str(out), "--duration", str(duration), "--resolution", resolution, "--no-audio", "--report", str(report)]
     if last_frame is not None:
         cmd += ["--last-frame", str(last_frame)]
+    if provider:
+        cmd += ["--provider", provider]
+    if model:
+        cmd += ["--model", model]
     return run_logged(cmd, log)
 
 
@@ -1225,6 +1239,8 @@ def run_set(
     walk_start: str = "redraw",
     redraw_runner: Callable[..., int] = run_redraw_cli,
     still_provider: str | None = None,
+    video_provider: str | None = None,
+    video_model: str | None = None,
     handed: list[Handed] | None = None,
     align_feet: dict[str, str] | None = None,
     body_plan: list[Body] | None = None,
@@ -1287,6 +1303,12 @@ def run_set(
         if item not in aligned_items:
             raise SystemExit(f"video-set: --align-foot {item}={foot}: {item} is not an item the set aligns (a walk or run filmed in two or "
                              f"more directions, --align-cycles auto): {', '.join(aligned_items) or 'none'}")
+    if video_provider not in (None, *VIDEO_PROVIDERS):
+        raise SystemExit(f"video-set: --video-provider must be one of {', '.join(VIDEO_PROVIDERS)}")
+    if video_provider not in (None, PROVIDER_GROK) or video_model:
+        # every clip of the set on the provider and model named, the clip command saying both
+        video_runner = functools.partial(video_runner, provider=video_provider if video_provider != PROVIDER_GROK else None,
+                                         model=video_model)
     results: list[dict[str, Any]] = []
     # States share a base. A run-local lock ensures exactly one vision call per
     # side still and facing, even when several state workers reach it together.
@@ -1442,6 +1464,11 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--body-height", type=int, default=None, help="scale every state's loop so the standing height is this many px (video-loop --body-height): one value for the whole set keeps the character the same size across states")
     parser.add_argument("--decontam", choices=frames_mod.DECONTAM_MODES, default=frames_mod.DECONTAM_DEFAULT, help="passed to video-frames: auto (default) re-explains key-tinted edges with the subject's own colours where it applies; palette demands it; off keeps the matte as it is")
     parser.add_argument("--walk-start", choices=WALK_START_MODES, default="redraw", help="redraw (default): a front or back walk films from its base still redrawn mid-step (one image generation, `sprite-gen gen --ref base`, kept as walk-start.png) — from a standing still the clip model walks askew; as-given: film from the base still itself")
+    parser.add_argument("--video-provider", type=clip_provider, choices=VIDEO_PROVIDERS, default=PROVIDER_GROK,
+                        help="who makes every clip (sprite-gen video --provider): grok (default) or higgsfield; the side "
+                             "view's facing is checked on Grok either way. Higgsfield's default model takes 4..15 s: "
+                             "give --duration 4 or more")
+    parser.add_argument("--video-model", help="the clip model for every clip (sprite-gen video --model)")
     parser.add_argument("--still-provider", help="image provider for the mid-step redraw (default: sprite-gen gen's own default; "
                         "a codex that cannot run there asks, and the set stops with the question)")
     parser.add_argument("--align-cycles", choices=ALIGN_MODES, default="auto", help="auto (default): after the loops are cut, every walk/run filmed in two or more directions is resampled to the set's median cycle length and turned to start on a foot strike (video-cycle-align; RIFE makes only the frames between source frames — where no RIFE is installed the alignment is skipped with a warning and recorded); off: each loop keeps its own length")
@@ -1481,6 +1508,7 @@ def run(**kwargs: object) -> int:
         decontam=str(kwargs.get("decontam") or frames_mod.DECONTAM_DEFAULT), align_cycles=str(kwargs.get("align_cycles") or "auto"),
         align_between=str(kwargs.get("align_between") or align_mod.DEFAULT_BETWEEN),
         walk_start=str(kwargs.get("walk_start") or "redraw"), still_provider=kwargs.get("still_provider"),  # type: ignore[arg-type]
+        video_provider=kwargs.get("video_provider"), video_model=kwargs.get("video_model"),  # type: ignore[arg-type]
         handed=handed_mod.parse_all(list(kwargs.get("handed") or [])) or None,  # type: ignore[arg-type]
         align_feet=align_mod.parse_feet(list(kwargs.get("align_foot") or []), prog="video-set", flag="--align-foot"),
         body_plan=body_mod.parse_all(list(kwargs.get("body_plan") or [])) or None,  # type: ignore[arg-type]

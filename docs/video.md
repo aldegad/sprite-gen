@@ -1,6 +1,6 @@
-# `sprite-gen video` — image to video with your own Grok login (engine SSoT)
+# `sprite-gen video` — image to video with your own Grok or Higgsfield login (engine SSoT)
 
-> Owns: `sprite-gen video` / `video-extend` / `video-edit` / `video-resume`: stills and clips to mp4 through Grok Imagine with the user's own credential · Index: [docs/README.md](README.md)
+> Owns: `sprite-gen video` / `video-extend` / `video-edit` / `video-resume`: stills and clips to mp4 through Grok Imagine, or Higgsfield with `--provider higgsfield`, with the user's own credential · Index: [docs/README.md](README.md)
 
 `sprite-gen video` animates one still into a short mp4 through **Grok Imagine**
 (xAI `POST /v1/videos/generations`). It is the video counterpart of
@@ -11,6 +11,10 @@ The same engine also pins a **last frame**, guides a clip with **reference
 images**, **extends** an existing clip (`video-extend`), **edits** one with a
 prompt (`video-edit`) and **asks again** for a generation a run left unfinished,
 by its `request_id` (`video-resume`).
+
+`--provider higgsfield` makes `video` and `video-resume` clips on Higgsfield instead
+([Higgsfield](#higgsfield)); everything else on this page is Grok's. `--provider antigravity`
+is refused: Antigravity makes pictures only ([gen](gen.md#antigravity--the-agy-cli-login)).
 
 No credential is shipped with this repository. You bring your own, in one of two
 forms, and every run reports which one it used.
@@ -59,6 +63,59 @@ xai: the grok login token expired at 2026-09-08T10:56:34Z (now …); nothing was
   refresh it with `grok models` run from an empty directory (e.g. `cd "$(mktemp -d)"`) — a non-agent round-trip; never a bare prompt like `grok -p …`, which starts the coding agent in your cwd — or sign in again with `grok login`. This tool never rewrites ~/.grok/auth.json itself.
 ```
 
+## Higgsfield
+
+`--provider higgsfield` makes the clip on Higgsfield instead of Grok Imagine.
+`--provider grok` is the default, and a run that names no provider asks for what it
+always asked for: 6 s, 720p, `grok-imagine-video-1.5`. The credential is Higgsfield's
+own, in the same order as for pictures: the `higgsfield` CLI signed in with
+`higgsfield auth login` first, and only without that login the API key
+(`HF_API_KEY_ID` + `HF_API_KEY_SECRET` or `HF_CREDENTIALS`), billed per call with the
+charge line before the request leaves. See
+[Higgsfield in docs/gen.md](gen.md#higgsfield--its-cli-login-first-its-api-key-without-one),
+which also lists what this reuses of the engine and what it adds.
+
+| Flag | On Higgsfield |
+|---|---|
+| `--model` | a CLI video job type on the login (`higgsfield model list --video`), a documented endpoint on the key. With none: `seedance_2_0_mini` on the login (2 credits for 4 s at 480p, 2026-12-01; it takes a start frame, an end frame and up to nine references), and on the key `bytedance/seedance-2.0/image-to-video`, or `bytedance/seedance-2.0/reference-to-video` with `--reference` |
+| `--image` | the start frame (`start_image` / `image_url`) |
+| `--last-frame` | the end frame (`end_image` / `end_image_url`; Kling's `last_image_url`); on the key, only with `--image` |
+| `--reference` | the model's reference images (`image_references` / `image_urls`) |
+| `--duration`, `--resolution`, `--aspect-ratio`, `--audio` / `--no-audio` | sent as the model's own parameters, and only when given; left out, the model's own default (Seedance Mini: 5 s, 720p, audio on) |
+
+What the model takes is read from its declaration before anything is bought: a flag it
+does not declare, a value outside its declared list or range, or a frame or reference it
+does not take is refused naming the flag. A bound the declaration leaves out is
+Higgsfield's own check when the job is created, which makes nothing: Seedance Mini
+answers `duration: Input should be greater than or equal to 4` for 3 s and takes 4 to 15.
+Grok Video 1.5 Lite on Higgsfield takes a start frame only, so `--last-frame` and
+`--reference` are refused there.
+
+- `video-extend` and `video-edit` stay Grok's: `--provider higgsfield` is refused naming
+  `video --provider higgsfield` for a new clip.
+- `--direction side` is refused: its facing check reads the still on Grok before the clip
+  is bought. Check the still first (`sprite-gen gen --direction side`), or let
+  `video-set` do it.
+- The clip is the job's file, downloaded, checked for an `ftyp` box and published as a
+  Grok clip is, so `video-frames`, `video-loop` and the rest read it the same way. A
+  4 s 480p Seedance Mini clip measured 864 × 496 at 24 fps, 97 frames (2026-12-01).
+- The report's `provider` is `higgsfield`, and its `request_id` is the Higgsfield job
+  id. `extra` holds `transport` and the `params` sent. The result's `host` is kept, but
+  never its URL, which names your account.
+- A job still running at the poll timeout, or made but not downloaded, is
+  [unfinished](#an-unfinished-generation) the same way: the line names
+  `sprite-gen video-resume --provider higgsfield --request-id <job id> --out ...`.
+  `video-resume --provider higgsfield` asks for that job again
+  (`higgsfield generate get` / `GET /requests/<id>/status`) and buys nothing.
+- `nsfw` (Higgsfield's moderation block), `failed` and `canceled` end the run naming
+  the job, and nothing is written.
+
+`video-set --video-provider higgsfield [--video-model ID]` makes every clip of the set
+this way. The side view's facing is still checked on Grok, and the mid-step redraw
+still uses `--still-provider`. The set's clips default to 3 s (an attack 2 s), which
+Seedance Mini refuses before anything is bought, so give `--duration 4` or a model
+that takes shorter clips.
+
 ## CLI
 
 ### `sprite-gen video` — generations (image-to-video, first/last frame, references)
@@ -70,11 +127,12 @@ sprite-gen video \
   [--reference a.png --reference b.png …] \   # 1..7 references; name them in the prompt as <IMAGE_0>, <IMAGE_1>, …
   --prompt "Camera locked. Gentle idle sway, tail flick." \   # or --prompt-file
   --out clip.mp4 \
-  [--duration 6]                     # 1..15 seconds (default 6)
-  [--resolution 720p]                # 480p | 720p | 1080p (default 720p; 1080p is refused with --reference)
+  [--provider grok|higgsfield]       # default grok ([Higgsfield](#higgsfield))
+  [--duration 6]                     # 1..15 seconds (default 6; higgsfield: the model's own)
+  [--resolution 720p]                # 480p | 720p | 1080p (default 720p; 1080p is refused with --reference; higgsfield: the model's own)
   [--aspect-ratio 1:1]               # 1:1 16:9 9:16 4:3 3:4 3:2 2:3 (default: the still's ratio)
   [--audio | --no-audio]             # default: the API's default (audio on)
-  [--model grok-imagine-video-1.5]
+  [--model grok-imagine-video-1.5]   # higgsfield: a CLI job type or a documented endpoint
   [--report clip.report.json]
 ```
 
@@ -113,6 +171,7 @@ sprite-gen video-edit \
 ```bash
 sprite-gen video-resume \
   --request-id <id> \                  # the request_id an unfinished run named
+  [--provider grok|higgsfield] \       # the provider it was made on (the unfinished line names it)
   --out clip.mp4 \
   [--report clip.report.json]
 ```

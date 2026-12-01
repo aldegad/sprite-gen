@@ -32,6 +32,8 @@ PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 PROVIDER_CODEX = "codex"
 PROVIDER_GROK = "grok"
 PROVIDER_OPENAI = "openai"
+PROVIDER_HIGGSFIELD = "higgsfield"
+PROVIDER_ANTIGRAVITY = "antigravity"
 
 # Transparency strategy — a capability each provider declares exactly once
 # (`Provider.transparency`). The orchestrator reads it; nothing else decides.

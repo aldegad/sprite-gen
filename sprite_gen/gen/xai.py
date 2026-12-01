@@ -246,14 +246,18 @@ def error_body(refused: urllib.error.HTTPError, timeout: float = HTTP_TIMEOUT_SE
 
 
 def http_json(method: str, url: str, token: str, body: dict | None = None, *, timeout: float = HTTP_TIMEOUT_SECONDS,
-              deadline: float | None = None) -> tuple[int, Any]:
+              deadline: float | None = None, scheme: str = "Bearer",
+              headers: dict[str, str] | None = None) -> tuple[int, Any]:
     """One request, its JSON answer read whole. `timeout` bounds each wait on the connection. A `deadline`
     (a `time.monotonic()` instant) cuts the waits for the answer to what is left of it when the request
     goes and the reads of its body to what is left at each (read_whole): an answer that stalls or comes
-    too slowly is no answer when it comes (TransportError, `timed out`)."""
+    too slowly is no answer when it comes (TransportError, `timed out`). The token goes as `Authorization:
+    <scheme> <token>` (xAI's `Bearer`, Higgsfield's `Key`), with any `headers` beside it."""
     data = None if body is None else json.dumps(body).encode("utf-8")
     request = urllib.request.Request(url, data=data, method=method)
-    request.add_header("Authorization", f"Bearer {token}")
+    request.add_header("Authorization", f"{scheme} {token}")
+    for name, value in (headers or {}).items():
+        request.add_header(name, value)
     request.add_header("Accept", "application/json")
     if body is not None:
         request.add_header("Content-Type", "application/json")

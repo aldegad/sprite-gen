@@ -40,6 +40,36 @@ def test_a_required_flag_left_out_and_an_unknown_keyword_are_type_errors():
         namespace_from_kwargs(parser(), {"out": "x", "shade": 1, "colour": 2})
 
 
+def test_two_flags_on_one_value_read_as_the_command_line_reads_them():
+    """`--audio` / `--no-audio` write one value: given, it is what was given; left out, it is the first flag's
+    default, as argparse leaves it — never the second flag's default written over it (`store_false`'s True, which
+    turned `sprite-gen video --no-audio` into a clip asked for with sound)."""
+    both = argparse.ArgumentParser()
+    audio = both.add_mutually_exclusive_group()
+    audio.add_argument("--audio", dest="generate_audio", action="store_true", default=None)
+    audio.add_argument("--no-audio", dest="generate_audio", action="store_false")
+    for argv, value in (([], None), (["--audio"], True), (["--no-audio"], False)):
+        assert both.parse_args(argv).generate_audio is value
+        assert namespace_from_kwargs(both, vars(both.parse_args(argv))).generate_audio is value
+
+
+@pytest.mark.parametrize("argv, value", [([], None), (["--audio"], True), (["--no-audio"], False)])
+def test_sprite_gen_video_asks_for_the_sound_it_was_told(monkeypatch, tmp_path, argv, value):
+    from sprite_gen import cli
+    from sprite_gen.gen import video
+
+    asked = []
+
+    def stop(request, **_kwargs):
+        asked.append(request)
+        raise Asked
+
+    monkeypatch.setattr(video, "generate_video", stop)
+    with pytest.raises(Asked):
+        cli.main(["video", "--image", str(tmp_path / "a.png"), "--prompt", "p", "--out", str(tmp_path / "o.mp4"), *argv])
+    assert asked[0].generate_audio is value
+
+
 # (module, run function, the parser it reads its keywords by)
 VERBS = [
     ("sprite_gen.compose.compose_atlas", "run", "_build_parser"),

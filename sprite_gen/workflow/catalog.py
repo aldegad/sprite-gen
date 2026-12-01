@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The two user journeys and their selectable fields, declared once."""
 from sprite_gen.gen import CODEX_UNAVAILABLE_ASK, CODEX_UNAVAILABLE_CHOICES, CODEX_UNAVAILABLE_SETTING, PROVIDERS
-from sprite_gen.gen.base import PROVIDER_CODEX, PROVIDER_GROK, PROVIDER_OPENAI
+from sprite_gen.gen.base import (PROVIDER_ANTIGRAVITY, PROVIDER_CODEX, PROVIDER_GROK, PROVIDER_HIGGSFIELD,
+                                 PROVIDER_OPENAI)
 from sprite_gen.gen.codex_provider import (DRIVER_EFFORT, DRIVER_EFFORT_SETTING, DRIVER_EFFORTS, DRIVER_MODEL,
                                            DRIVER_MODEL_PATTERN, DRIVER_MODEL_SETTING)
 
@@ -18,6 +19,8 @@ PROVIDER_LABELS = {
     PROVIDER_CODEX: "지피티",
     PROVIDER_GROK: "그록",
     PROVIDER_OPENAI: "지피티 API (서버·SaaS 용, 호출당 과금)",
+    PROVIDER_HIGGSFIELD: "힉스필드 (CLI 구독, 없으면 API 키 호출당 과금)",
+    PROVIDER_ANTIGRAVITY: "안티그래비티 (agy CLI 로그인)",
 }
 # Subscription-first (수홍 2026-09-20): the guided flow offers only the routes
 # that run on a subscription the user already pays for as the image provider.

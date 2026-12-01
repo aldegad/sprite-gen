@@ -30,7 +30,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from .base import PROVIDER_GROK, PROVIDER_OPENAI
+from .base import PROVIDER_GROK, PROVIDER_HIGGSFIELD, PROVIDER_OPENAI
 
 CODE_PATTERN = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 
@@ -57,6 +57,9 @@ REDACTED = "[redacted]"
 POLICY_CODES: dict[str, frozenset[str]] = {
     PROVIDER_OPENAI: frozenset({"moderation_blocked"}),
     PROVIDER_GROK: frozenset(),
+    # Higgsfield names a moderation block by the request's status, `nsfw` (docs.higgsfield.ai concepts/requests,
+    # 2026-12-01; the CLI's job status alike), never by an error code: `higgsfield._ended` says it.
+    PROVIDER_HIGGSFIELD: frozenset(),
 }
 
 

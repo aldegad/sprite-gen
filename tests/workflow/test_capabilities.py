@@ -89,7 +89,7 @@ def test_every_flag_a_verbs_help_prints_is_listed(monkeypatch) -> None:
 def test_types_defaults_and_flags_are_written_as_json() -> None:
     gen = {arg["name"]: arg for arg in _document()["verbs"]["gen"]["args"]}
     assert gen["--out"]["type"] == "path" and gen["--out"]["required"] is True
-    assert gen["--provider"]["choices"] == ["codex", "grok", "openai"]
+    assert gen["--provider"]["choices"] == ["codex", "grok", "openai", "higgsfield", "antigravity"]
     slicing = {arg["name"]: arg for arg in _document()["verbs"]["slice-sheet"]["args"]}
     assert slicing["--grid"] == {"name": "--grid", "type": "grid", "default": [3, 2]}
     assert slicing["--cell-width"] == {"name": "--cell-width", "type": "int", "default": 512}
@@ -99,7 +99,10 @@ def test_types_defaults_and_flags_are_written_as_json() -> None:
     assert prepare["--fit-ground-frames"] == {"name": "--fit-ground-frames", "aliases": ["--no-fit-ground-frames"],
                                               "type": "flag"}
     video, video_prompt = ({arg["name"]: arg for arg in _document()["verbs"][verb]["args"]} for verb in ("video", "video-prompt"))
-    assert video["--model"]["default"] == video_prompt["--model"]["default"] == "grok-imagine-video-1.5"
+    # video-prompt writes for the clip model `video` runs on its default provider, grok; `video`'s own `--model` has
+    # no one default, it is its provider's (grok's is filled in when the run is built, a higgsfield model its own).
+    assert video_prompt["--model"]["default"] == "grok-imagine-video-1.5" and "default" not in video["--model"]
+    assert video["--provider"] == {"name": "--provider", "default": "grok", "choices": ["grok", "higgsfield"]}
     assert _document()["verbs"]["video-sway"]["exclusive"] == [{"one_of": ["--loop-dir", "--frames"], "required": True}]
     rife = _document()["verbs"]["rife"]
     assert rife["args"] == [] and list(rife["commands"]) == ["install"]
@@ -133,11 +136,12 @@ def test_what_each_paid_verb_calls() -> None:
     verbs = _document()["verbs"]
     paid = {name: entry["providers"] for name, entry in verbs.items() if entry["paid"]}
     assert paid == {
-        "gen": ["openai", "xai"], "gen-set": ["openai", "xai"], "logo": ["openai", "xai"],
-        "pixel-draw": ["anthropic"], "curation": ["xai"],
-        "video": ["xai"], "video-extend": ["xai"], "video-edit": ["xai"], "video-set": ["xai"],
+        "gen": ["openai", "xai", "higgsfield"], "gen-set": ["openai", "xai", "higgsfield"],
+        "logo": ["openai", "xai", "higgsfield"], "pixel-draw": ["anthropic"], "curation": ["xai"],
+        "video": ["xai", "higgsfield"], "video-extend": ["xai"], "video-edit": ["xai"],
+        "video-set": ["xai", "higgsfield"],
     }
-    assert verbs["video-resume"]["providers"] == ["xai"] and verbs["video-resume"]["paid"] is False
+    assert verbs["video-resume"]["providers"] == ["xai", "higgsfield"] and verbs["video-resume"]["paid"] is False
     assert "providers" not in verbs["video-loop"] and verbs["video-loop"]["paid"] is False
 
 
@@ -151,6 +155,8 @@ def test_the_provider_section_is_the_address_registry_and_the_key_names() -> Non
         "xai": {"base_url_env": "SPRITE_GEN_XAI_BASE_URL", "base_url": "https://api.x.ai/v1", "key_env": "XAI_API_KEY"},
         "anthropic": {"base_url_env": "SPRITE_GEN_ANTHROPIC_BASE_URL", "base_url": "https://api.anthropic.com/v1",
                       "key_env": "ANTHROPIC_API_KEY"},
+        "higgsfield": {"base_url_env": "SPRITE_GEN_HIGGSFIELD_BASE_URL", "base_url": "https://api.higgsfield.ai",
+                       "key_env": "HF_CREDENTIALS", "key_env_pair": ["HF_API_KEY_ID", "HF_API_KEY_SECRET"]},
     }
 
 
