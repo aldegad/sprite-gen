@@ -891,10 +891,7 @@ def generate_video(
     Raises SystemExit on any failure."""
     if request.provider == PROVIDER_HIGGSFIELD:
         return _generate_higgsfield(request, credential=credential, sleep=sleep, poll_timeout=poll_timeout)
-    if request.provider == PROVIDER_ANTIGRAVITY:
-        raise SystemExit(f"video: --provider {PROVIDER_ANTIGRAVITY}: {ANTIGRAVITY_NO_CLIPS}")
-    if request.provider != PROVIDER_GROK:
-        raise SystemExit(f"video: unknown --provider {request.provider!r}; expected one of {', '.join(VIDEO_PROVIDERS)}")
+    _only_grok_from_here("video", request.provider)
     # Late-bound so a test that monkeypatches the module-level transport never
     # reaches the network through a default captured at definition time.
     call = call or http_json
@@ -1100,6 +1097,14 @@ def edit_video(
     )
 
 
+def _only_grok_from_here(verb: str, provider: str) -> None:
+    """Past Higgsfield's branch the request is Grok's, so any other name is refused, antigravity with why."""
+    if provider == PROVIDER_ANTIGRAVITY:
+        raise SystemExit(f"{verb}: --provider {provider}: {ANTIGRAVITY_NO_CLIPS}")
+    if provider != PROVIDER_GROK:
+        raise SystemExit(f"{verb}: unknown --provider {provider!r}; expected one of {', '.join(VIDEO_PROVIDERS)}")
+
+
 def resume_video(
     request: ResumeRequest,
     *,
@@ -1125,6 +1130,7 @@ def resume_video(
         )
     if request.provider == PROVIDER_HIGGSFIELD:
         return _resume_higgsfield(request_id, request.out, credential=credential, sleep=sleep, poll_timeout=poll_timeout)
+    _only_grok_from_here("video-resume", request.provider)
     credential = credential or resolve_credential()
     out = request.out.expanduser().resolve()
     published = _poll_publish(

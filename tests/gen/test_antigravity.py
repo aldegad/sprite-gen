@@ -489,6 +489,16 @@ def test_video_set_and_the_python_call_refuse_it_the_same_way(agy, tmp_path, cap
                                                 provider="antigravity"))
 
 
+@pytest.mark.parametrize("provider, said", [("antigravity", "pictures only"), ("nobody", "unknown --provider")])
+def test_a_resume_from_python_never_goes_to_grok_for_another_name(tmp_path, provider, said):
+    def never(*args, **kwargs):
+        raise AssertionError("grok was asked")
+
+    with pytest.raises(SystemExit, match=said):
+        video.resume_video(video.ResumeRequest(request_id="abc", out=tmp_path / "c.mp4", provider=provider),
+                           credential=video.Credential("k", "test"), call=never, download=never)
+
+
 # --- the surfaces that name providers ------------------------------------------------------------------------------
 
 
