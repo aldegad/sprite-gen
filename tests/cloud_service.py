@@ -106,6 +106,8 @@ class Service:
     bundle_sha256: str | None = None  # None: the zip's own
     revision: int = 12
     signed_host: str | None = None  # the host handed-back URLs name instead of this server's (the same server)
+    moved_to: str | None = None  # a host `me` redirects to (the same server under another name)
+    clip_status: str | None = None  # the status a new clip's answer names, where it names one
     requests: list[Asked] = field(default_factory=list)
     codes: dict[str, dict[str, str]] = field(default_factory=dict)
     access: set[str] = field(default_factory=set)
@@ -161,7 +163,8 @@ class Service:
 
         self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self._server.daemon_threads = True
-        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+        # a short poll: `shutdown` waits one, and every test stops its own server
+        threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         return self.origin
 
     def stop(self) -> None:
@@ -212,6 +215,8 @@ class Service:
             return self._file(route)
         if not route.startswith("/api/cli/"):
             return self._refused(404, "not_found")
+        if route == "/api/cli/me" and self.moved_to and asked.headers.get("host") != self.moved_to:
+            return 302, {"Location": f"http://{self.moved_to}{asked.path}"}, b""
         bearer = asked.headers.get("authorization", "")
         if not bearer.startswith("Bearer ") or bearer[7:] not in self.access:
             return self._refused(401, "unauthenticated")
@@ -317,13 +322,14 @@ class Service:
         if refusal:
             return refusal
         board = f"{self.origin}/animator/{slug}"
+        said = {"status": self.clip_status} if self.clip_status else {}
         if kind == "states":
             name = asked.body["state_name"]
             return self._paid(asked, "state_clip", lambda job: {"state_id": f"state-{name}", "job_id": job,
-                                                                "board_url": f"{board}?state={name}"})
+                                                                "board_url": f"{board}?state={name}", **said})
         name = asked.body["name"]
         return self._paid(asked, "bridge_clip", lambda job: {"transition_id": f"transition-{name}", "job_id": job,
-                                                             "board_url": f"{board}?state={name}"})
+                                                             "board_url": f"{board}?state={name}", **said})
 
     def _job(self, job_id: str) -> tuple[int, dict[str, str], Any]:
         job = self.jobs.get(job_id)

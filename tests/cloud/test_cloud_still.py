@@ -146,6 +146,21 @@ def test_a_job_that_fails_publishes_nothing_and_names_the_job(cloud, tmp_path, c
     assert "job-0003" in err and "provider_refused" in err
 
 
+def test_a_still_not_done_when_the_wait_ends_names_the_key_that_fetches_it(cloud, tmp_path, monkeypatch, capsys) -> None:
+    from sprite_gen.cloud import still
+
+    sign_in(cloud)
+    cloud.polls = 50
+    monkeypatch.setattr(still, "WAIT_SECONDS", 0)
+    out = tmp_path / "knight.png"
+    assert run_cli(_gen(out, "--yes", "--idempotency-key", "retake_2026-12-02_b")) == 1
+    err = capsys.readouterr().err
+    assert "job-0003" in err and "--idempotency-key retake_2026-12-02_b" in err and not out.exists()
+    cloud.polls = 1  # done by now: the same key fetches the still it bought
+    assert run_cli(_gen(out, "--yes", "--idempotency-key", "retake_2026-12-02_b")) == 0
+    assert cloud.charged == [6] and out.read_bytes() == cloud.still
+
+
 @pytest.mark.parametrize("flags", [["--model", "gpt-image-2"], ["--resolution", "1k"], ["--alpha-mode", "chroma"],
                                    ["--decontam", "auto"], ["--chroma-key", "green"], ["--facing-fix", "mirror"],
                                    ["--trim-alpha"], ["--layout-guide"], ["--white-check", "check.png"],

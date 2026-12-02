@@ -3,11 +3,11 @@
 
 Every verb and every argument is read off the CLI's own parser (`cli.COMMANDS` and `cli._build_parser`), so a verb
 or flag added there is listed with nothing else written. The one fact the parser does not hold is which providers
-a verb may call and be billed by (`PROVIDER_CALLS`). Beside the verbs: where each provider is by default and the
-variables that move it (`gen.address`), its API key's variable, and the variable that turns subscription logins
-off (`gen.base.logins_on`). And the one setting it reads: the model a codex generation runs on with no `--model`
-(`codex_provider.resolve_driver`), beside the built-in one. Printed as one compact JSON line, so an agent reads it
-once instead of every `--help`.
+a verb may call and be billed by (`PROVIDER_CALLS`, and `CLOUD_CALLS` for the opt-in cloud). Beside the verbs:
+where each provider is by default and the variables that move it (`gen.address`), its API key's variable, and the
+variable that turns subscription logins off (`gen.base.logins_on`). And the one setting it reads: the model a
+codex generation runs on with no `--model` (`codex_provider.resolve_driver`), beside the built-in one. Printed as
+one compact JSON line, so an agent reads it once instead of every `--help`.
 """
 from __future__ import annotations
 
@@ -17,8 +17,9 @@ from importlib.metadata import PackageNotFoundError, version as package_version
 from pathlib import PurePath
 from typing import Any
 
+from sprite_gen.cloud import session as cloud_session
 from sprite_gen.gen import address, anthropic_api, codex_provider, higgsfield, openai_provider, xai
-from sprite_gen.gen.base import LOGINS_ENV
+from sprite_gen.gen.base import LOGINS_ENV, PROVIDER_CLOUD
 from sprite_gen.gen.video import clip_provider
 from sprite_gen.util.console import utf8_streams
 
@@ -44,6 +45,11 @@ PROVIDER_CALLS: dict[str, tuple[str, ...]] = {
 }
 # Verbs that call a provider and buy nothing: `video-resume` polls and downloads a clip an earlier run bought.
 NO_PURCHASE = frozenset({"video-resume"})
+# The verbs that call the opt-in SpriteGen cloud (docs/cloud.md), and whether each spends its credits: `gen` by
+# `--provider cloud` and `anim` buy, after the price was asked and confirmed; `login`, `whoami` and `pull` call it
+# and buy nothing. `logout` and `open` call nothing. The cloud is no HTTP provider of `gen.address`: it has no key
+# variable and no address variable, only the origin `sprite-gen login` signs in at.
+CLOUD_CALLS: dict[str, bool] = {"gen": True, "anim": True, "login": False, "whoami": False, "pull": False}
 KEY_ENVS = {address.OPENAI: openai_provider.AUTH_ENV, address.XAI: xai.AUTH_ENV,
             address.ANTHROPIC: anthropic_api.AUTH_ENV, address.HIGGSFIELD: higgsfield.CREDENTIALS_ENV}
 # A key that may also be given as two variables, its id and its secret: Higgsfield's `Key <id>:<secret>`.
@@ -137,20 +143,22 @@ def document() -> dict[str, Any]:
         old_names.setdefault(new, []).append(old)
     verbs: dict[str, Any] = {}
     for name, (description, _add_arguments, _run) in cli.COMMANDS.items():
-        providers = PROVIDER_CALLS.get(name, ())
+        called = PROVIDER_CALLS.get(name, ())
+        providers = (*called, *((PROVIDER_CLOUD,) if name in CLOUD_CALLS else ()))
         entry: dict[str, Any] = {"domain": domains[name], "description": description}
         if providers:
             entry["providers"] = list(providers)
-        entry["paid"] = bool(providers) and name not in NO_PURCHASE
+        entry["paid"] = (bool(called) and name not in NO_PURCHASE) or CLOUD_CALLS.get(name, False)
         if name in old_names:
             entry["old_names"] = old_names[name]
         verbs[name] = {**entry, **parsed[name]}
     return {
         "kind": KIND,
         "version": _version(),
-        "providers": {name: {"base_url_env": provider.env, "base_url": provider.default, "key_env": KEY_ENVS[name],
-                             **({"key_env_pair": list(KEY_ENV_PAIRS[name])} if name in KEY_ENV_PAIRS else {})}
-                      for name, provider in address.PROVIDERS.items()},
+        "providers": {**{name: {"base_url_env": provider.env, "base_url": provider.default, "key_env": KEY_ENVS[name],
+                                **({"key_env_pair": list(KEY_ENV_PAIRS[name])} if name in KEY_ENV_PAIRS else {})}
+                         for name, provider in address.PROVIDERS.items()},
+                      PROVIDER_CLOUD: {"base_url": cloud_session.DEFAULT_ORIGIN, "login": cloud_session.LOGIN_COMMAND}},
         "logins_env": LOGINS_ENV,
         "codex_driver": {**codex_provider.resolve_driver().report(),
                          "built_in": {"model": codex_provider.DRIVER_MODEL, "effort": codex_provider.DRIVER_EFFORT}},

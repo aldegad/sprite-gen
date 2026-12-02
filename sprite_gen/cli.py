@@ -9,6 +9,10 @@ from typing import Callable
 
 from sprite_gen import _modules, gen
 from sprite_gen.background import tile
+from sprite_gen.cloud import anim as cloud_anim
+from sprite_gen.cloud import board as cloud_board
+from sprite_gen.cloud import login as cloud_login
+from sprite_gen.cloud import pull as cloud_pull
 from sprite_gen.curate import anchor
 from sprite_gen.compose import compose_atlas, compose_cycle, compose_gif, export_aseprite, export_pngs
 from sprite_gen.qa import correction_loop, inspect, preview, score, motion
@@ -466,6 +470,14 @@ COMMANDS: dict[str, tuple[str, Callable[[argparse.ArgumentParser], None], Callab
         _add_correction_loop,
         correction_loop.run,
     ),
+    # The opt-in SpriteGen cloud (docs/cloud.md). Nothing above reads its sign-in or calls it; `gen --provider cloud`
+    # is its still.
+    "login": ("Sign in to the opt-in SpriteGen cloud in the browser (loopback PKCE); the tokens are kept for this user alone.", cloud_login.add_login_arguments, cloud_login.run_login),
+    "logout": ("Forget the cloud sign-in kept on this machine.", cloud_login.add_logout_arguments, cloud_login.run_logout),
+    "whoami": ("Say who the cloud sign-in is and what credits it has.", cloud_login.add_whoami_arguments, cloud_login.run_whoami),
+    "anim": ("Make a character's motion clips on the cloud (MAGI-2): a state from a still, a bridge between two states' frames, or a spec of several; the price is asked and confirmed first.", cloud_anim.add_arguments, cloud_anim.run),
+    "open": ("Open the cloud's animator board in the browser, or print its address.", cloud_board.add_arguments, cloud_board.run),
+    "pull": ("Lay a cloud character's approved frames into a game project's folder, checked and swapped in whole; --with-normals draws normal maps here.", cloud_pull.add_arguments, cloud_pull.run),
 }
 
 

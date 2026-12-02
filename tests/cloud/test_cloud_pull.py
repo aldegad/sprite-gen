@@ -115,6 +115,38 @@ def test_a_first_pull_over_an_export_with_no_sync_file_reads_its_anim_json_for_w
     assert json.loads(laid["anim.json"])["states"][0]["name"] == "Idle"
 
 
+def test_a_folder_that_is_not_this_characters_export_is_refused_before_anything_is_asked(cloud, out, capsys) -> None:
+    """The pull replaces the folder it is given: another character's export, or a folder that is no export at
+    all (the project's root, given by mistake), is not taken for this one's."""
+    for held, word in (({"anim.json": json.dumps({"character": "ash_soldier", "states": []}).encode()}, "ash_soldier"),
+                       ({"Assets.txt": b"mine", "Scenes/Main.unity": b"scene"}, "not empty")):
+        for name, data in held.items():
+            (out / name).parent.mkdir(parents=True, exist_ok=True)
+            (out / name).write_bytes(data)
+        before = _tree(out)
+        assert run_cli(_pull(out)) == 1
+        assert word in capsys.readouterr().err and cloud.requests == [] and _tree(out) == before
+        for name in held:
+            (out / name).unlink()
+    assert run_cli(_pull(out)) == 0  # emptied, the folder is taken: the empty Scenes folder is kept in it
+    assert (out / "Scenes").is_dir() and (out / "anim.json").is_file()
+
+
+def test_a_file_the_engine_wrote_while_the_bundle_came_down_is_kept(cloud, out, monkeypatch) -> None:
+    from sprite_gen.cloud import pull
+
+    assert run_cli(_pull(out)) == 0
+    drawing = pull.read_bundle
+
+    def late(data, character):
+        (out / "Idle.anim").write_bytes(b"clip")  # Unity built it between the folder's first reading and the swap
+        return drawing(data, character)
+
+    monkeypatch.setattr(pull, "read_bundle", late)
+    assert run_cli(_pull(out)) == 0
+    assert (out / "Idle.anim").read_bytes() == b"clip"
+
+
 def test_dry_run_writes_nothing_and_says_what_would_change(cloud, out, capsys) -> None:
     assert run_cli(_pull(out)) == 0
     (out / "Idle.anim").write_bytes(b"clip")
@@ -168,7 +200,7 @@ def test_with_normals_draws_a_normal_map_beside_every_frame_and_the_still(cloud,
             assert drawn.mode == "RGB" and drawn.size == picture.size
             clear = picture.convert("RGBA").getpixel((0, 0))
             assert clear[3] == 0 and drawn.getpixel((0, 0)) == (128, 128, 255)  # flat under full transparency
-            assert len(set(drawn.getdata())) > 1  # and a shape where the figure is
+            assert len(drawn.getcolors(maxcolors=1 << 16)) > 1  # and a shape where the figure is
     sync = json.loads((out / ".spritegen-sync.json").read_text(encoding="utf-8"))
     assert "Idle/idle_00_n.png" in sync["files"] and sync["with_normals"] is True
     assert said["sprites"]["files"] == ["caryl.png", "caryl_n.png", "pivots.json"]
@@ -239,6 +271,14 @@ def test_a_signed_address_on_another_host_is_fetched_without_the_token(cloud, ou
     assert run_cli(_pull(out)) == 0
     info, fetched = cloud.requests
     assert "authorization" in info.headers and "authorization" not in fetched.headers
+
+
+def test_a_file_named_at_plain_http_on_another_machine_is_not_fetched(cloud, out, capsys) -> None:
+    """Refused by its address, before any connection: the name below resolves nowhere and is never looked up."""
+    cloud.signed_host = "files.example.invalid"
+    assert run_cli(_pull(out)) == 1
+    assert "plain http" in capsys.readouterr().err and not out.exists()
+    assert [a.path.split("?")[0] for a in cloud.requests] == ["/api/cli/characters/caryl/bundle"]
 
 
 def test_the_folder_name_unity_reads_the_character_by_is_said_when_it_differs(cloud, tmp_path, capsys) -> None:

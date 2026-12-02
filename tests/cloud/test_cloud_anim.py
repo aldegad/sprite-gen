@@ -47,7 +47,7 @@ def test_the_defaults_are_magi_2_for_four_seconds_and_no_other_model_is_a_choice
 
 
 @pytest.mark.parametrize("argv", [["anim", "--character", "caryl", "--state", "Run"],
-                                  _anim("--state", "Run", "--model", "wan3_0", "--yes"),
+                                  _anim("--state", "Run", "--model", "seedance_2_0_mini", "--yes"),
                                   ["anim", "--provider", "grok", "--character", "caryl", "--state", "Run"]])
 def test_anim_runs_on_the_cloud_alone_and_on_magi_2_alone(cloud, still, argv) -> None:
     assert run_cli(argv) == 2
@@ -134,12 +134,36 @@ def test_no_wait_returns_once_the_clip_is_queued(cloud, still, capsys) -> None:
     assert item["status"] == "queued" and item["job_id"] == "job-0004"
 
 
+@pytest.mark.parametrize("said, code", [("running", 0), ("succeeded", 0), ("failed", 1)])
+def test_no_wait_takes_a_clip_the_cloud_already_started_and_not_one_it_ended(cloud, still, capsys, said, code) -> None:
+    cloud.clip_status = said
+    assert run_cli(_anim("--state", "Run", "--still", str(still), "--yes", "--no-wait", "--json")) == code
+    printed = capsys.readouterr()
+    (item,) = json.loads(printed.out)["items"]
+    assert item["status"] == said and "--idempotency-key" not in printed.err
+
+
+def test_a_clip_that_failed_is_not_said_to_be_fetched_by_its_key(cloud, still, capsys) -> None:
+    """The same key answers with the same failed job: running the command again under it makes nothing."""
+    cloud.job_ends = "failed"
+    assert run_cli(_anim("--state", "Run", "--still", str(still), "--yes", "--json")) == 1
+    printed = capsys.readouterr()
+    (item,) = json.loads(printed.out)["items"]
+    assert item["status"] == "failed" and "--idempotency-key" not in printed.err
+
+
 def test_a_wait_that_runs_out_names_the_job_still_running(cloud, still, capsys) -> None:
     cloud.polls = 50
     assert run_cli(_anim("--state", "Run", "--still", str(still), "--yes", "--timeout", "0", "--json")) == 1
     printed = capsys.readouterr()
     (item,) = json.loads(printed.out)["items"]
     assert item["status"] in ("queued", "running") and "job-0004" in printed.err
+    assert cloud.charged == [70]
+    # the run names the key that asks for the clip again, and that run buys nothing
+    key = item["idempotency_key"]
+    assert f"--idempotency-key {key}" in printed.err
+    cloud.polls = 1
+    assert run_cli(_anim("--state", "Run", "--still", str(still), "--yes", "--idempotency-key", key)) == 0
     assert cloud.charged == [70]
 
 
@@ -194,7 +218,7 @@ def test_a_spec_run_again_on_its_key_buys_nothing_twice(cloud, still, tmp_path) 
 @pytest.mark.parametrize("more, flags", [
     ({"states": [{"name": "Idle", "frames": 12}]}, []),  # a key the spec does not have
     ({"character": "ash_soldier"}, []),  # another character's plan
-    ({"model": "wan3_0"}, []),
+    ({"model": "seedance_2_0_mini"}, []),
     ({"states": [], "bridges": []}, []),  # nothing to make
     ({"bridges": [{"name": "Turn", "from": "Idle:first"}]}, []),
     ({"states": [{"name": "Idle"}, {"name": "Idle"}]}, []),  # one name twice

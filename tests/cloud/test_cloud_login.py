@@ -13,6 +13,7 @@ import stat
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -199,6 +200,20 @@ def test_a_401_is_answered_by_one_trade_and_the_call_made_again(cloud, capsys) -
     assert run_cli(["whoami", "--json"]) == 0
     assert [a.route for a in cloud.requests] == ["/api/cli/me", "/api/cli/token", "/api/cli/me"]
     assert session.read()["refresh_token"] != old["refresh_token"]
+
+
+def test_the_token_is_not_carried_to_a_host_the_origin_redirects_to(cloud, capsys) -> None:
+    """urllib follows a redirect with the request's headers, to whatever host it names. The token is the
+    origin's: a call the origin redirects elsewhere arrives there without it (and is refused as signed out)."""
+    kept = sign_in(cloud)
+    port = urllib.parse.urlsplit(cloud.origin).port
+    cloud.moved_to = f"localhost:{port}"
+    assert run_cli(["whoami", "--json"]) == 1
+    elsewhere = [a for a in cloud.requests if a.headers.get("host") == cloud.moved_to]
+    assert elsewhere and all("authorization" not in a.headers for a in elsewhere)
+    home = [a for a in cloud.asked("/api/cli/me") if a.headers.get("host") != cloud.moved_to]
+    assert home and all(a.headers["authorization"].startswith("Bearer ") for a in home)
+    assert kept["access_token"] not in capsys.readouterr().err
 
 
 def test_a_refresh_the_cloud_refuses_asks_for_a_new_login(cloud, capsys) -> None:

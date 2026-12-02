@@ -65,7 +65,10 @@ def test_cloud_is_never_a_default_provider(monkeypatch) -> None:
 
 @pytest.mark.parametrize("argv", [["gen-set", "--run-dir", "run", "--provider", "cloud"],
                                   ["logo", "--text", "T", "--out-dir", "out", "--provider", "cloud"],
-                                  ["video", "--provider", "cloud", "--image", "a.png", "--prompt", "p", "--out", "a.mp4"]])
+                                  ["video", "--provider", "cloud", "--image", "a.png", "--prompt", "p", "--out", "a.mp4"],
+                                  # and no saved default names it
+                                  ["defaults", "save", "--kind", "image", "--image-provider", "cloud"],
+                                  ["defaults", "save", "--codex-unavailable", "cloud"]])
 def test_no_other_generation_verb_takes_the_cloud(argv, capsys) -> None:
     assert run_cli(argv) == 2
     assert "cloud" in capsys.readouterr().err
