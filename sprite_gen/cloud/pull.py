@@ -4,18 +4,22 @@
 The cloud zips what the board approved as the tree Unity's importer reads: `anim.json` and each state's frames,
 with the effects manifest, the base still and its `pivots.json` beside them. The pull, in order:
 
-1. asks for the bundle (`GET /api/cli/characters/:slug/bundle`), downloads the zip and checks it against the
-   sha256 the cloud named;
+1. asks for the bundle (`GET /api/cli/characters/:slug/bundle`: the character as an object, the revision, the
+   zip's sha256 and signed address, and the base still), downloads the zip and checks it against the sha256 the
+   cloud named. The address is the bundle as it was asked for: a character edited since answers 409
+   `bundle_changed`, and the bundle is asked for again once;
 2. reads the zip in memory and holds it to the contract before anything is written: no entry that leaves the
    folder, an `anim.json` that Unity's JsonUtility can read (flat arrays only, every field of the type the
-   importer's classes declare), every frame it names present and a PNG;
+   importer's classes declare), every frame it names present and a PNG, and the base still `base_still` names;
 3. builds the new folder beside `--out`: the bundle's files, a normal map beside each frame with
    `--with-normals` (`normals`, drawn here), the record of what it wrote (`.spritegen-sync.json`), and every
    file of the old folder the pull did not write (Unity's `.meta` files and the clips and controllers it built),
    less the `.meta` of a frame or state that is gone;
 4. swaps the folder in whole, so the project never holds half of an export;
-5. with `--sprites-out`, lays the base still (and its normal map) there and merges the bundle's pivots into the
-   `pivots.json` already there, keeping every key it has.
+5. with `--sprites-out`, lays the base still there and merges the bundle's pivots into the `pivots.json` already
+   there, keeping every key it has. The frames come with their background out, the base still on the chroma key
+   it was drawn on (`base_still.keyed: false`): it is keyed here first (`still.key_background`), so it is laid
+   as a cut-out and its normal map has a silhouette to bend (on the opaque still it would be flat).
 
 `--dry-run` does 1 and 2 and says what 3 to 5 would change. A failure at any step leaves the project as it was.
 """
@@ -39,10 +43,11 @@ from typing import Any
 
 from PIL import Image, UnidentifiedImageError
 
+from sprite_gen.gen import chroma
 from sprite_gen.gen.base import PNG_MAGIC
 from sprite_gen.spec.runio import atomic_write_set, inside_folder, new_stage, same_folder
 
-from . import client, names, normals, session
+from . import client, names, normals, session, still as cloud_still
 
 WHO = "pull"
 KIND_REPORT = "sprite-gen-cloud-pull-report"
@@ -192,9 +197,26 @@ def check_anim(document: Any, character: str, present: set[str]) -> list[dict[st
     return states
 
 
-def read_bundle(data: bytes, character: str) -> dict[str, Any]:
+def base_still(info: dict[str, Any]) -> dict[str, Any] | None:
+    """The base still the bundle's answer names (`base_still`: its file in the zip, the chroma key it was drawn on,
+    whether that is out), checked, or None where it names none."""
+    named = info.get("base_still")
+    if named is None:
+        return None
+    file = named.get("file") if isinstance(named, dict) else None
+    if not isinstance(file, str) or "/" in file or safe_name(file) != file or not normals.is_sprite(file):
+        raise _refuse(f"the bundle names a base still that is not a PNG at the zip's root ({named!r})")
+    keyed = named.get("keyed") is True
+    if not keyed and named.get("chroma_key") not in chroma.KEYS:
+        raise _refuse(f"the bundle's base still {file} is on a chroma key this pull does not know "
+                      f"({named.get('chroma_key')!r}, not one of {', '.join(sorted(chroma.KEYS))})")
+    return {"file": file, "chroma_key": named.get("chroma_key"), "keyed": keyed}
+
+
+def read_bundle(data: bytes, character: str, still_name: str | None = None) -> dict[str, Any]:
     """The bundle's parts, checked: `anim` (bytes as delivered), `states`, `frames`, and what it carries beside
-    them (`effects`, `pivots`, `still`), with the names of entries the contract does not name (`ignored`)."""
+    them (`effects`, `pivots`, `still`: the base still at `still_name`, which the zip must hold, or else at
+    `<slug>.png` where it has one), with the names of entries the contract does not name (`ignored`)."""
     files = _unzip(data)
     if ANIM_FILE not in files:
         raise _refuse(f"the bundle holds no {ANIM_FILE}")
@@ -215,7 +237,9 @@ def read_bundle(data: bytes, character: str) -> dict[str, Any]:
             raise _refuse(f"the bundle's {PIVOTS_FILE} is not JSON ({exc})") from exc
         if not isinstance(pivots, dict) or not all(_flat(v, _number) and len(v) == 2 for v in pivots.values()):
             raise _refuse(f"the bundle's {PIVOTS_FILE} is not an object of name: [x, y]")
-    still_name = f"{character}.png"
+    if still_name is not None and still_name not in files:
+        raise _refuse(f"the bundle names its base still {still_name} and holds none")
+    still_name = still_name or f"{character}.png"
     still = files.get(still_name)
     if still is not None and still[:8] != PNG_MAGIC:
         raise _refuse(f"the bundle's {still_name} is not a PNG")
@@ -395,18 +419,10 @@ def run(**kwargs: object) -> int:
     there = survey(out, character)  # a folder the pull must not replace is refused before anything is asked
 
     origin = session.signed_in(WHO)["origin"]
-    query = urllib.parse.urlencode({"only_approved": "true" if args.only_approved else "false", "format": "unity"})
-    info = client.call("GET", f"/api/cli/characters/{urllib.parse.quote(character, safe='')}/bundle?{query}", who=WHO)
-    address, named_sha = info.get("bundle_zip_url"), info.get("sha256")
-    if not isinstance(address, str) or not address:
-        raise _refuse("the cloud named no bundle (bundle_zip_url)")
-    if not isinstance(named_sha, str) or not SHA256.fullmatch(named_sha.lower()):
-        raise _refuse("the cloud named no sha256 to check the bundle against")
-    data = client.fetch(address, who=WHO, what=f"{character}'s bundle")
-    sha256 = hashlib.sha256(data).hexdigest()
-    if sha256 != named_sha.lower():
-        raise _refuse(f"the bundle downloaded is not the one the cloud named: its sha256 is {sha256}, not {named_sha}")
-    bundle = read_bundle(data, character)
+    info, data, sha256 = _download(character, only_approved=bool(args.only_approved))
+    named_still = base_still(info)
+    character_id = info["character"].get("id") if isinstance(info.get("character"), dict) else None
+    bundle = read_bundle(data, character, named_still["file"] if named_still else None)
 
     tree: dict[str, bytes] = {ANIM_FILE: bundle["anim"], **bundle["frames"]}
     if bundle["effects"] is not None:
@@ -415,16 +431,23 @@ def run(**kwargs: object) -> int:
     exported = sorted({*tree, *drawn})
     changes = plan(there, {*exported, SYNC_FILE})
 
-    beside = {name: data_ for name, data_ in ((bundle["still_name"], bundle["still"]),) if data_ is not None}
+    still_bytes, keyed_here = bundle["still"], False
+    if sprites is not None and still_bytes is not None and named_still and not named_still["keyed"] and not args.dry_run:
+        # the base still is delivered on its chroma key: keyed here before it is laid and its normal map drawn
+        still_bytes = cloud_still.key_background(still_bytes, named_still["chroma_key"],
+                                                 label=f"pull: the bundle's {bundle['still_name']}",
+                                                 then="nothing was changed")
+        keyed_here = True
+    beside = {name: data_ for name, data_ in ((bundle["still_name"], still_bytes),) if data_ is not None}
     merged = None
     if bundle["pivots"] is not None:
         merged = {**pivots_there, **bundle["pivots"]}
     sprite_files: dict[str, bytes | str] = {}
     if sprites is not None:
         sprite_files.update(beside)
-        if args.with_normals and bundle["still"] is not None:
+        if args.with_normals and still_bytes is not None:
             sprite_files[normals.normal_name(bundle["still_name"])] = (
-                b"" if args.dry_run else _still_normal(bundle["still"], bundle["still_name"]))
+                b"" if args.dry_run else _still_normal(still_bytes, bundle["still_name"]))
         if merged is not None:
             sprite_files[PIVOTS_FILE] = json.dumps(merged, ensure_ascii=False, indent=2) + "\n"
     skipped = [] if sprites is not None else sorted([*beside, *([PIVOTS_FILE] if merged is not None else [])])
@@ -442,7 +465,7 @@ def run(**kwargs: object) -> int:
             out, character, tree, drawn,
             scale=normals.frame_scale(bundle["document"]["ppu"], bundle["document"]["height"]),
             sync={"kind": KIND_SYNC, "version": SYNC_VERSION, "character": character,
-                  "character_id": info.get("character_id"), "origin": origin, "revision": info.get("revision"),
+                  "character_id": character_id, "origin": origin, "revision": info.get("revision"),
                   "sha256": sha256, "only_approved": bool(args.only_approved),
                   "with_normals": bool(args.with_normals),
                   "pulled_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "files": exported,
@@ -457,9 +480,11 @@ def run(**kwargs: object) -> int:
 
     normal_count = len(drawn) + sum(1 for name in sprite_files if name.endswith(normals.SUFFIX + ".png"))
     payload = {
-        "kind": KIND_REPORT, "character": character, "character_id": info.get("character_id"), "origin": origin,
+        "kind": KIND_REPORT, "character": character, "character_id": character_id, "origin": origin,
         "revision": info.get("revision"), "sha256": sha256, "only_approved": bool(args.only_approved),
         "with_normals": bool(args.with_normals), "dry_run": bool(args.dry_run), "out": str(out),
+        "base_still": ({"file": named_still["file"], "chroma_key": named_still["chroma_key"], "keyed_here": keyed_here}
+                       if named_still else None),
         "states": [{"name": state["name"], "frames": len(state["files"])} for state in bundle["states"]],
         "files": {key: changes[key] for key in ("added", "updated", "removed", "kept")}, "normals": normal_count,
         "sprites": {"dir": str(sprites), "files": sorted(sprite_files)} if sprites is not None else None,
@@ -477,6 +502,39 @@ def run(**kwargs: object) -> int:
     lines += [f"  warning: {warning}" for warning in warnings]
     client.say(payload, lines, as_json=args.json)
     return 0
+
+
+def _download(character: str, *, only_approved: bool) -> tuple[dict[str, Any], bytes, str]:
+    """The bundle's answer, the zip's bytes and their sha256, checked against the sha256 the answer named. A
+    download the cloud answers 409 `bundle_changed` (the character was edited after the address was handed out)
+    asks for the bundle again, once."""
+    query = urllib.parse.urlencode({"only_approved": "true" if only_approved else "false", "format": "unity"})
+    path = f"/api/cli/characters/{urllib.parse.quote(character, safe='')}/bundle?{query}"
+    asked_again = False
+    while True:
+        info = client.call("GET", path, who=WHO)
+        address, named_sha = info.get("bundle_zip_url"), info.get("sha256")
+        if not isinstance(address, str) or not address:
+            raise _refuse("the cloud named no bundle (bundle_zip_url)")
+        if not isinstance(named_sha, str) or not SHA256.fullmatch(named_sha.lower()):
+            raise _refuse("the cloud named no sha256 to check the bundle against")
+        try:
+            data = client.fetch(address, who=WHO, what=f"{character}'s bundle")
+        except client.FetchRefused as refused:
+            if (refused.status, refused.error) != (409, client.BUNDLE_CHANGED):
+                raise
+            if asked_again:
+                raise SystemExit(f"{refused}. The character was edited again while the bundle was asked for; run the "
+                                 "pull again once the board is left as it is") from refused
+            print(f"pull: {character} changed after its bundle was asked for (409 {client.BUNDLE_CHANGED}); asking "
+                  "for it again", file=sys.stderr)
+            asked_again = True
+            continue
+        sha256 = hashlib.sha256(data).hexdigest()
+        if sha256 != named_sha.lower():
+            raise _refuse(f"the bundle downloaded is not the one the cloud named: its sha256 is {sha256}, not "
+                          f"{named_sha}")
+        return info, data, sha256
 
 
 def _lay(out: Path, character: str, tree: dict[str, bytes], drawn: list[str], *, scale: float,

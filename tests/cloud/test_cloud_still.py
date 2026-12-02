@@ -305,6 +305,21 @@ def test_a_reference_is_a_still_the_cloud_made_named_by_its_receipt(cloud, tmp_p
     assert len(cloud.requests) == asked
 
 
+def test_a_receipt_naming_a_job_the_cloud_does_not_take_says_so_of_the_reference(cloud, tmp_path, capsys) -> None:
+    """`invalid_base_id` on the stills route is the reference's id; on the states route it is a clip with no still
+    to film from, and the line says which."""
+    sign_in(cloud)
+    base = tmp_path / "base.png"
+    assert run_cli(_gen(base, "--yes")) == 0
+    receipt = base.with_name(base.name + ".cloud.json")
+    receipt.write_text(json.dumps({**json.loads(receipt.read_text(encoding="utf-8")), "job_id": "not a job"}),
+                       encoding="utf-8")
+    capsys.readouterr()
+    assert run_cli(_gen(tmp_path / "variant.png", "--ref", str(base), "--yes")) == 1
+    err = capsys.readouterr().err
+    assert "400 invalid_base_id" in err and "--ref" in err and "--still" not in err
+
+
 def test_bytes_that_are_no_picture_are_not_published(cloud, tmp_path) -> None:
     sign_in(cloud)
     cloud.still = b"<html>not a picture</html>"

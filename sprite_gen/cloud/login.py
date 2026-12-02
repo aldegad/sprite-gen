@@ -7,6 +7,9 @@ and trades the code the page redirects back with, and the verifier, for an acces
 ships in the CLI. The redirect's `state` is checked before the code is traded, the listener takes the callback on
 the loopback address alone, and the tokens are written for their owner alone (`session`) and never printed.
 
+A `--coupon` goes to the authorize page with the sign-in, and the token answer says what came of it
+(`coupon_result`): the credits it granted, or why it was not redeemed. A coupon refused does not refuse the sign-in.
+
 `logout` forgets the sign-in kept here and calls nothing. `whoami` asks the cloud who the sign-in is and what
 credits it has.
 """
@@ -32,6 +35,14 @@ LOOPBACK = "127.0.0.1"
 LOGIN_WAIT_SECONDS = 300.0
 ME_PATH = "/api/cli/me"
 KIND_WHOAMI = "sprite-gen-cloud-whoami"
+# Why a coupon was not redeemed, by the code the token answer's `coupon_result.error` names.
+COUPON_REFUSALS = {
+    "coupon_not_found": "there is no such coupon",
+    "coupon_expired": "the coupon has expired",
+    "coupon_exhausted": "another account used it up",
+    "coupon_already_redeemed": "this account redeemed it already",
+    "coupon_rate_limited": "too many coupon tries for now; try it again later",
+}
 PAGE = ("<!doctype html><html><head><meta charset=\"utf-8\"><title>sprite-gen</title></head>"
         "<body style=\"font-family: system-ui, sans-serif; margin: 3rem;\"><h1>{title}</h1><p>{line}</p></body></html>")
 
@@ -129,11 +140,20 @@ def run_login(**kwargs: object) -> int:
         lines.append(f"credits: {user['credits']}")
     coupon = tokens.get("coupon_result")
     if isinstance(coupon, dict):
-        lines.append(f"coupon {coupon.get('code', args.coupon)}: "
-                     + (f"{coupon['credits_added']} credits added" if coupon.get("credits_added") is not None
-                        else str(coupon.get("error") or coupon.get("status") or "not redeemed")))
+        lines.append(_coupon_line(coupon, args.coupon))
     print("\n".join(lines))
     return 0
+
+
+def _coupon_line(coupon: dict[str, Any], asked: str | None) -> str:
+    """What came of the coupon: `{"ok": true, "code", "granted", "expires_at"}`, or `{"ok": false, "error"}`."""
+    code = coupon.get("code") or asked
+    if coupon.get("ok") is True:
+        until = f", usable until {coupon['expires_at']}" if coupon.get("expires_at") else ""
+        return f"coupon {code}: {coupon.get('granted')} credits added{until}"
+    error = str(coupon.get("error") or "")
+    why = COUPON_REFUSALS.get(error, "the cloud gave no reason")
+    return f"coupon {code}: not redeemed ({error or 'no code'}: {why}); the sign-in itself went through"
 
 
 def add_logout_arguments(parser: argparse.ArgumentParser) -> None:
@@ -161,7 +181,8 @@ def run_whoami(**kwargs: object) -> int:
         print(str(none), file=sys.stderr)
         return 1
     characters = [c for c in me.get("active_characters") or [] if isinstance(c, dict)]
-    client.say({"kind": KIND_WHOAMI, "signed_in": True, "origin": origin, **me},
+    account = {key: value for key, value in me.items() if key != "ok"}  # `ok` says it is an answer, not who
+    client.say({"kind": KIND_WHOAMI, "signed_in": True, "origin": origin, **account},
                [f"{me.get('email') or me.get('user_id')} at {origin}", f"credits: {me.get('credits')}",
                 "characters: " + (", ".join(str(c.get("slug")) for c in characters) or "none")], as_json=args.json)
     return 0

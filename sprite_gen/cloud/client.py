@@ -11,11 +11,16 @@ The transport is the engine's one JSON transport (`gen.xai.http_json`). What is 
 - a request that got no answer is sent again when sending it twice buys nothing twice: a GET, a quote, and a paid
   POST under its `Idempotency-Key`, which the cloud answers with the job the first one made. That is the
   difference from the local providers' calls, where a request that may have been taken is never sent again
-  (`gen.retry`).
+  (`gen.retry`);
+- an answer is the cloud's when it carries `"ok": true`, as every success of its contract does (a first paid start
+  is 202, the same request again 200, both with one body). A refusal is `{"ok": false, "error": <code>}`, and the
+  line that says it says what the code means where the code alone does not say what to do (`HINTS`), with the
+  fields some refusals carry (`state_not_ready`: `state_id`, `reason`; `result_expired`: `expires_at`).
 """
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 import urllib.error
@@ -32,22 +37,63 @@ from . import session
 SENDS = 3  # a request with no answer is sent this many times at most
 HTTP_TIMEOUT_SECONDS = xai.HTTP_TIMEOUT_SECONDS
 POLL_SECONDS = 2.5  # between two asks for a job
+# A job is queued, running, succeeded or failed (the cloud's four): it is asked for until one of the last two.
 JOB_DONE = "succeeded"
-JOB_ENDED = ("failed", "canceled", "cancelled")
+JOB_ENDED = ("failed",)
 INSUFFICIENT_CREDITS = "insufficient_credits"
+BUNDLE_CHANGED = "bundle_changed"
+# What a refusal's code means for the person who ran the verb, where the code alone does not say what to do. A
+# `{name}` is a field the refusal carries. A code that means one thing on one route is keyed by the code and the
+# route's last part as well, and that comes first.
+HINTS: dict[str | tuple[str, str], str] = {
+    INSUFFICIENT_CREDITS: "the account has too few credits for it; nothing was bought",
+    "idempotency_key_reused": "that Idempotency-Key was given to another request (another prompt, character, state, "
+                              "length or route) and answers that one alone; nothing was bought. Run it without "
+                              "--idempotency-key, or under a new one",
+    ("invalid_base_id", "states"): "there is no still to film from: name one with --still, or give the character "
+                                   "its standing still first (`sprite-gen gen --provider cloud --character SLUG`)",
+    ("invalid_base_id", "stills"): "the job the --ref receipt names is not one the cloud takes as a still; draw the "
+                                   "reference with `gen --provider cloud` and pass that",
+    "still_not_ready": "the still is still being drawn; run it again once it is done",
+    "state_not_ready": "state {state_id} has no frames to play yet ({reason}); a bridge is filmed from frames of "
+                       "both its states. See it on the board (`sprite-gen open`), and run it again once they are done",
+    "bundle_empty": "there is nothing to pull: no state has frames to play, or with --only-approved none is "
+                    "approved yet. Approve one on the board (`sprite-gen open`)",
+    "result_expired": "its result was kept until {expires_at} and is gone",
+}
 
 
 def _sleep(seconds: float) -> None:
     time.sleep(seconds)
 
 
+def hint(code: str, answer: Any, path: str = "") -> str:
+    """What a refusal's `code` on `path` means (`HINTS`), with the fields `answer` carries, or nothing."""
+    said = HINTS.get((code, path.split("?")[0].rstrip("/").rsplit("/", 1)[-1])) or HINTS.get(code)
+    if said is None:
+        return ""
+    fields = answer if isinstance(answer, dict) else {}
+    return " (" + said.format_map({name: fields.get(name, "?") for name in ("state_id", "reason", "expires_at")}) + ")"
+
+
 class Refused(SystemExit):
-    """The cloud answered a call with a refusal: its status and the cloud's word for it (`code`)."""
+    """The cloud answered a call with a refusal: its status and the cloud's word for it (`error`; not `code`,
+    which is the line SystemExit prints)."""
 
     def __init__(self, who: str, method: str, path: str, status: int, answer: Any) -> None:
-        self.status, self.code, self.answer = status, session.refused_code(answer), answer
-        hint = " (the account has too few credits for it; nothing was bought)" if self.code == INSUFFICIENT_CREDITS else ""
-        super().__init__(f"{who}: the cloud refused {method} {path.split('?')[0]}: {status} {self.code}".rstrip() + hint)
+        error = session.refused_code(answer)
+        super().__init__(f"{who}: the cloud refused {method} {path.split('?')[0]}: {status} {error}".rstrip()
+                         + hint(error, answer, path))
+        self.status, self.error, self.answer = status, error, answer
+
+
+class FetchRefused(SystemExit):
+    """The address of a file the cloud handed back answered with a refusal: its status and the cloud's word for it
+    (`error`, from its `{"ok": false, "error": ...}` body where it sent one)."""
+
+    def __init__(self, line: str, status: int, error: str) -> None:
+        super().__init__(line)
+        self.status, self.error = status, error
 
 
 class JobEnded(SystemExit):
@@ -95,8 +141,11 @@ def call(method: str, path: str, body: dict[str, Any] | None = None, *, who: str
         if status == 401 and not traded:
             record, traded = session.refresh(record, who), True
             continue
-        if 200 <= status < 300 and isinstance(answer, dict):
-            return answer
+        if 200 <= status < 300:
+            if isinstance(answer, dict) and answer.get("ok") is True:
+                return answer
+            raise SystemExit(f"{who}: {record['origin']} answered {method} {path.split('?')[0]} with {status} and no "
+                             '"ok": true, which every answer of the cloud carries; the answer was not used')
         raise Refused(who, method, path, status, answer)
 
 
@@ -115,7 +164,8 @@ def wait_job(job_id: str, *, who: str, timeout: float) -> dict[str, Any]:
         if status == JOB_DONE:
             return job
         if status in JOB_ENDED:
-            raise JobEnded(f"{who}: job {job_id} {status}" + (f": {job['error']}" if job.get("error") else ""), job)
+            raise JobEnded(f"{who}: job {job_id} {status}" + (f": {job['error']}" if job.get("error") else "")
+                           + (f" ({job['error_message']})" if job.get("error_message") else ""), job)
         if time.monotonic() + POLL_SECONDS > deadline:
             raise JobUnfinished(f"{who}: job {job_id} is still {status} after {timeout:g}s; it goes on in the cloud"
                                 + (f" ({job['board_url']})" if job.get("board_url") else ""), job)
@@ -144,15 +194,27 @@ def fetch(address: str, *, who: str, what: str) -> bytes:
             with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
                 return xai.read_whole(response, HTTP_TIMEOUT_SECONDS, None)
         except urllib.error.HTTPError as refused:
-            status, said = refused.code, f"was refused ({refused.code})"
-            again = status in retry.GET_AGAIN
+            status, code = refused.code, _refusal_code(refused)
+            said, again = f"was refused ({status}{' ' + code if code else ''})", status in retry.GET_AGAIN
         except xai.NO_ANSWER as lost:
+            status, code = None, ""
             said, again = f"got no answer ({xai.no_answer_reason(lost)})", True
         if not again or sends >= SENDS:
-            raise SystemExit(f"{who}: the download of {what} {said}; nothing was changed")
+            line = f"{who}: the download of {what} {said}; nothing was changed"
+            if status is not None:
+                raise FetchRefused(line, status, code)
+            raise SystemExit(line)
         wait = retry.backoff(sends)
         print(f"{who}: the download of {what} {said}; asking again in {wait:g}s", file=sys.stderr)
         _sleep(wait)
+
+
+def _refusal_code(refused: urllib.error.HTTPError) -> str:
+    """The cloud's word for a refused download, from the `{"ok": false, "error": ...}` body it answers with."""
+    try:
+        return session.refused_code(json.loads(refused.read(64 * 1024) or b"null"))
+    except (OSError, ValueError):
+        return ""
 
 
 def parsed(prog: str, add_arguments: Callable[[argparse.ArgumentParser], None],

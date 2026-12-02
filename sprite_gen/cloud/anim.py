@@ -3,16 +3,19 @@
 
 Three things it asks for, one per run:
 
-- `--state NAME --still PATH`: one state's clip from a still the cloud made (`POST .../states`);
+- `--state NAME [--still PATH]`: one state's clip (`POST .../states`), from a still the cloud made or, without
+  `--still`, from the character's standing still (its first still);
 - `--bridge NAME --from STATE[:ANCHOR] --to STATE[:ANCHOR]`: a clip between a frame of one state and a frame of
   another (`POST .../transitions`). An anchor is `first`, `last` or `frame:N`, and `mirror:` before it takes the
   frame turned over, so `Idle:first` to `Idle:mirror:first` is a turn. Left out, a bridge leaves its first state
   at its `last` frame and enters the next at its `first`;
 - `--spec FILE`: several of both, quoted together and confirmed once.
 
-Every clip is MAGI-2 (`--model magi_2`, the one choice) and four seconds unless `--duration` says longer. Nothing
-is bought before the price was asked and confirmed (`spend`), each clip goes under its own `Idempotency-Key`, and
-the clips are waited for unless `--no-wait`. The frames are cut, looked at and approved on the board
+Every clip is MAGI-2 (`--model magi_2`, the one choice), 4 to 30 whole seconds (4 unless `--duration` says longer),
+and says what its motion is (`--prompt`, which the cloud requires). Nothing is bought before the price was asked
+and confirmed (`spend`), and each clip goes under its own `Idempotency-Key`. The clips are waited for unless
+`--no-wait`; since the cloud films a bridge from frames of both its states, the states of the same run a bridge
+joins are waited for before the bridge is bought. The frames are cut, looked at and approved on the board
 (`sprite-gen open`) and come to the project with `sprite-gen pull`: this verb draws no frame here and needs no
 ffmpeg.
 """
@@ -34,7 +37,7 @@ WHO = "anim"
 MODEL = "magi_2"
 MODELS = (MODEL,)
 DEFAULT_SECONDS = 4
-MIN_SECONDS = 4  # the cloud takes MAGI-2 clips of four seconds or longer
+MIN_SECONDS, MAX_SECONDS = 4, 30  # the MAGI-2 clips the cloud makes, in whole seconds
 KINDS = ("loop", "oneshot", "phased")
 DEFAULT_KIND = "loop"
 ANCHOR = re.compile(r"(mirror:)?(first|last|frame:\d+)")
@@ -55,22 +58,25 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                         "cloud, named so that a run that spends its credits says so")
     parser.add_argument("--character", required=True, metavar="SLUG", help="the character the clips belong to")
     what = parser.add_mutually_exclusive_group(required=True)
-    what.add_argument("--state", metavar="NAME", help="make this state's clip from --still")
+    what.add_argument("--state", metavar="NAME", help="make this state's clip, from --still or the character's "
+                      "standing still")
     what.add_argument("--bridge", metavar="NAME", help="make the clip between --from and --to under this name")
     what.add_argument("--spec", type=Path, metavar="FILE", help="a JSON plan of several states and bridges "
                       "(docs/cloud.md), quoted together and confirmed once")
     parser.add_argument("--still", type=Path, metavar="PATH", help="the still a state starts from: one `gen "
-                        "--provider cloud` made, with its receipt beside it")
+                        "--provider cloud` made, with its receipt beside it. Left out, the character's standing still "
+                        "(its first still)")
     parser.add_argument("--kind", choices=KINDS, help=f"with --state: how the state plays (default {DEFAULT_KIND})")
     parser.add_argument("--from", dest="from_", metavar="STATE[:ANCHOR]", help="with --bridge: the state it leaves "
                         f"and at which frame (first, last, frame:N; default {DEFAULT_FROM_ANCHOR})")
     parser.add_argument("--to", metavar="STATE[:ANCHOR]", help="with --bridge: the state it enters and at which "
                         f"frame (default {DEFAULT_TO_ANCHOR}; mirror:first is that frame turned over)")
-    parser.add_argument("--prompt", help="with --state or --bridge: what the motion is; left out, the cloud writes "
-                        "it from the state's name")
+    parser.add_argument("--prompt", help="with --state or --bridge: what the motion is (the cloud requires it), "
+                        "1 to 2000 characters")
     parser.add_argument("--model", choices=MODELS, default=MODEL, help="the video model: MAGI-2, the one the cloud runs")
     parser.add_argument("--duration", type=int, default=DEFAULT_SECONDS, metavar="SECONDS",
-                        help=f"clip length in whole seconds, {MIN_SECONDS} or more (default {DEFAULT_SECONDS})")
+                        help=f"clip length in whole seconds, {MIN_SECONDS} to {MAX_SECONDS} (default "
+                        f"{DEFAULT_SECONDS})")
     parser.add_argument("--wait", dest="wait", action="store_true", default=True, help="wait for the clips (default)")
     parser.add_argument("--no-wait", dest="wait", action="store_false", help="return once the clips are queued")
     parser.add_argument("--timeout", type=float, default=WAIT_SECONDS, metavar="SECONDS",
@@ -98,21 +104,28 @@ def _end(value: str, *, flag: str, default_anchor: str) -> tuple[str, str]:
 def _seconds(value: Any, *, where: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise SystemExit(f"anim: {where} is not a whole number of seconds")
-    if value < MIN_SECONDS:
-        raise SystemExit(f"anim: {where} {value} is shorter than a MAGI-2 clip the cloud makes ({MIN_SECONDS} "
-                         "seconds or more)")
+    if not MIN_SECONDS <= value <= MAX_SECONDS:
+        raise SystemExit(f"anim: {where} {value} is not the length of a MAGI-2 clip the cloud makes ({MIN_SECONDS} "
+                         f"to {MAX_SECONDS} seconds)")
     return value
+
+
+def _prompt(prompt: str | None, *, where: str) -> str:
+    """A clip's prompt, which the cloud requires: `--prompt` for one clip, `prompt` for each clip of a spec."""
+    flag = "--prompt" if where in ("--state", "--bridge") else f"{where}.prompt"
+    if prompt is None:
+        raise SystemExit(f"anim: {where} has no prompt ({flag}): what the motion is, which the cloud's clip request "
+                         "requires (\"breathing in place\", \"pushes off into a run\")")
+    return names.prompt(prompt, who=WHO, flag=flag)
 
 
 def _state(name: str, *, kind: str | None, prompt: str | None, still_path: Path | None, duration: int,
            where: str) -> dict[str, Any]:
-    if still_path is None:
-        raise SystemExit(f"anim: {where} has no still to start from; pass --still, one `gen --provider "
-                         f"{PROVIDER_CLOUD}` made")
+    """One state's clip; `still_path` None films the character's standing still."""
     if kind is not None and kind not in KINDS:
         raise SystemExit(f"anim: {where}: kind {kind!r} is not one of {', '.join(KINDS)}")
     return {"type": STATE, "name": names.state(name, who=WHO, flag=where), "kind": kind or DEFAULT_KIND,
-            "prompt": prompt, "still": still_path, "duration": duration}
+            "prompt": _prompt(prompt, where=where), "still": still_path, "duration": duration}
 
 
 def _bridge(name: str, *, from_: str | None, to: str | None, prompt: str | None, duration: int,
@@ -121,8 +134,9 @@ def _bridge(name: str, *, from_: str | None, to: str | None, prompt: str | None,
         raise SystemExit(f"anim: {where} needs both of its ends: --from STATE[:ANCHOR] and --to STATE[:ANCHOR]")
     from_state, from_anchor = _end(from_, flag="--from", default_anchor=DEFAULT_FROM_ANCHOR)
     to_state, to_anchor = _end(to, flag="--to", default_anchor=DEFAULT_TO_ANCHOR)
-    return {"type": BRIDGE, "name": names.state(name, who=WHO, flag=where), "prompt": prompt, "duration": duration,
-            "from_state": from_state, "from_anchor": from_anchor, "to_state": to_state, "to_anchor": to_anchor}
+    return {"type": BRIDGE, "name": names.state(name, who=WHO, flag=where), "prompt": _prompt(prompt, where=where),
+            "duration": duration, "from_state": from_state, "from_anchor": from_anchor, "to_state": to_state,
+            "to_anchor": to_anchor}
 
 
 def _text(value: Any, *, where: str) -> str | None:
@@ -205,7 +219,7 @@ def _items(args: argparse.Namespace) -> list[dict[str, Any]]:
     if args.state is not None:
         for flag, value in (("--from", args.from_), ("--to", args.to)):
             if value is not None:
-                raise SystemExit(f"anim: {flag} is an end of a --bridge; a --state starts from its --still")
+                raise SystemExit(f"anim: {flag} is an end of a --bridge; a --state starts from a still")
         return [_state(args.state, kind=args.kind, prompt=args.prompt, still_path=args.still, duration=duration,
                        where="--state")]
     for flag, value in (("--still", args.still), ("--kind", args.kind)):
@@ -216,13 +230,14 @@ def _items(args: argparse.Namespace) -> list[dict[str, Any]]:
 
 
 def _body(item: dict[str, Any]) -> dict[str, Any]:
-    """The request the contract names for one clip. A prompt left out is not sent."""
-    prompt = {"prompt": item["prompt"]} if item["prompt"] else {}
+    """The request the contract names for one clip. A state with no still names none: the cloud films the
+    character's standing still."""
     if item["type"] == STATE:
-        return {"state_name": item["name"], "kind": item["kind"], "still_job_id": item["still_job_id"], **prompt,
-                "model": MODEL, "duration": item["duration"], "loop": item["kind"] == "loop"}
+        still = {"still_job_id": item["still_job_id"]} if item.get("still_job_id") else {}
+        return {"state_name": item["name"], "kind": item["kind"], **still, "prompt": item["prompt"], "model": MODEL,
+                "duration": item["duration"], "loop": item["kind"] == "loop"}
     return {"name": item["name"], "from_state": item["from_state"], "from_anchor": item["from_anchor"],
-            "to_state": item["to_state"], "to_anchor": item["to_anchor"], **prompt, "model": MODEL,
+            "to_state": item["to_state"], "to_anchor": item["to_anchor"], "prompt": item["prompt"], "model": MODEL,
             "duration": item["duration"]}
 
 
@@ -264,7 +279,7 @@ def run(**kwargs: object) -> int:
         item["idempotency_key"] = names.key(
             base_key if len(items) == 1 else f"{base_key}-{item['type']}-{item['name']}", who=WHO,
             what=f"the key of {item['type']} {item['name']} (--idempotency-key and its name)")
-        if item["type"] == STATE:
+        if item["type"] == STATE and item["still"] is not None:
             receipt = still.read_receipt(item["still"], who=WHO, flag="--still")
             if receipt.get("character") not in (None, character):
                 raise SystemExit(f"anim: --still {item['still']} was made for character {receipt['character']!r}, "
@@ -283,26 +298,31 @@ def run(**kwargs: object) -> int:
     slug = urllib.parse.quote(character, safe="")
     paths = {STATE: f"/api/cli/characters/{slug}/states", BRIDGE: f"/api/cli/characters/{slug}/transitions"}
     stopped = False
-    for item in items:  # every clip is queued before any is waited for: they are made side by side
-        if stopped:
-            item["status"] = NOT_SENT
-            continue
-        try:
-            made = client.call("POST", paths[item["type"]], _body(item), who=WHO,
-                               idempotency_key=item["idempotency_key"])
-        except client.Refused as refused:
-            print(str(refused), file=sys.stderr)
-            item.update(status=REFUSED, error=refused.code or str(refused.status))
-            stopped = True  # what refused one clip (too few credits, a still it does not know) refuses the next
-            continue
-        for key in ("state_id", "transition_id", "job_id", "board_url"):
-            if made.get(key) is not None:
-                item[key] = made[key]
-        item["status"] = made.get("status") or QUEUED
-    if args.wait:
-        for item in items:
-            if not isinstance(item.get("job_id"), str):
+
+    def send(batch: list[dict[str, Any]]) -> None:
+        nonlocal stopped
+        for item in batch:  # a batch is queued before any of it is waited for: its clips are made side by side
+            if stopped:
+                item["status"] = NOT_SENT
                 continue
+            try:
+                made = client.call("POST", paths[item["type"]], _body(item), who=WHO,
+                                   idempotency_key=item["idempotency_key"])
+            except client.Refused as refused:
+                print(str(refused), file=sys.stderr)
+                item.update(status=REFUSED, error=refused.error or str(refused.status))
+                stopped = True  # what refused one clip (too few credits, a still it does not know) refuses the next
+                continue
+            for key in ("state_id", "transition_id", "job_id", "board_url"):
+                if made.get(key) is not None:
+                    item[key] = made[key]
+            item["status"] = made.get("status") or QUEUED
+
+    def wait(batch: list[dict[str, Any]]) -> None:
+        for item in batch:
+            if not isinstance(item.get("job_id"), str) or item.get("waited"):
+                continue
+            item["waited"] = True
             try:
                 job = client.wait_job(item["job_id"], who=WHO, timeout=args.timeout)
             except (client.JobEnded, client.JobUnfinished) as ended:
@@ -311,6 +331,19 @@ def run(**kwargs: object) -> int:
             item["status"] = job.get("status") or item["status"]
             if job.get("error"):
                 item["error"] = job["error"]
+
+    bridges = [item for item in items if item["type"] == BRIDGE]
+    joined = {end for item in bridges for end in (item["from_state"], item["to_state"])}
+    states = [item for item in items if item["type"] == STATE]
+    if args.wait and any(item["name"] in joined for item in states):
+        # the cloud films a bridge from frames of both its states: those of this run are made before it is bought
+        send(states)
+        wait([item for item in states if item["name"] in joined])
+        send(bridges)
+    else:
+        send(items)
+    if args.wait:
+        wait(items)
 
     done = all(_got_there(item, waited=args.wait) for item in items)
     payload = {"kind": KIND_REPORT, "provider": PROVIDER_CLOUD, "origin": origin, "character": character,

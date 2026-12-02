@@ -127,6 +127,14 @@ def test_a_local_run_keys_on_the_key_it_did_before(monkeypatch, tmp_path, flags,
     assert asked["provider"] == "grok" and asked["chroma_key"] == key
 
 
+def test_gen_still_says_its_chroma_key_is_magenta_unless_named(capsys) -> None:
+    """What `capabilities` tells an agent about `gen --chroma-key` is what it told before the cloud took the flag."""
+    assert run_cli(["capabilities"]) == 0
+    listed = json.loads(capsys.readouterr().out)
+    (chroma_key,) = [arg for arg in listed["verbs"]["gen"]["args"] if arg["name"] == "--chroma-key"]
+    assert chroma_key == {"name": "--chroma-key", "default": "magenta", "choices": ["green", "magenta"]}
+
+
 def test_the_default_provider_of_gen_is_resolved_as_it_was(monkeypatch, tmp_path, capsys) -> None:
     monkeypatch.setenv("SPRITE_GEN_DEFAULT_PROVIDER", "grok")
     monkeypatch.setattr(gen, "_make_provider", lambda name, *, keep_session: _Local())

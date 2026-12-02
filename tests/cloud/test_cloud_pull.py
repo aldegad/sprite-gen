@@ -153,9 +153,9 @@ def test_a_file_the_engine_wrote_while_the_bundle_came_down_is_kept(cloud, out, 
     assert run_cli(_pull(out)) == 0
     drawing = pull.read_bundle
 
-    def late(data, character):
+    def late(data, character, *more):
         (out / "Idle.anim").write_bytes(b"clip")  # Unity built it between the folder's first reading and the swap
-        return drawing(data, character)
+        return drawing(data, character, *more)
 
     monkeypatch.setattr(pull, "read_bundle", late)
     assert run_cli(_pull(out)) == 0

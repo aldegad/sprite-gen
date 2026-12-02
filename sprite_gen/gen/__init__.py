@@ -30,9 +30,10 @@ and antigravity, which saves a JPEG.
 `--transparent` follows the provider's strategy unless `--alpha-mode` overrides it.
 
 `--provider cloud` is none of those providers and none of this layer: it hands the request to the opt-in SpriteGen
-cloud (`sprite_gen.cloud.still`, docs/cloud.md), which draws and keys the still itself on the credits of a
-`sprite-gen login`. It runs only when named. It is not in `PROVIDERS`, so it is never a default, never a provider
-of `gen-set`, `logo` or a reroll, and a run on any provider above reads no cloud sign-in and calls no cloud.
+cloud (`sprite_gen.cloud.still`, docs/cloud.md), which draws the still on a chroma background itself on the credits
+of a `sprite-gen login` (`--transparent` keys it here, with `chroma.key_transparent`). It runs only when named. It is
+not in `PROVIDERS`, so it is never a default, never a provider of `gen-set`, `logo` or a reroll, and a run on any
+provider above reads no cloud sign-in and calls no cloud.
 
 CLI:
     sprite-gen gen --provider codex|grok|openai|higgsfield|antigravity --prompt "..." --out DEST.png
@@ -42,7 +43,8 @@ CLI:
         [--resolution 1k|1.5k|2k] [--layout-guide [figure]]
         [--report REPORT.json] [--keep-session]
     sprite-gen gen --provider cloud --prompt "..." --out DEST.png [--character SLUG] [--ref CLOUD_STILL.png]
-        [--transparent] [--aspect-ratio 1:1] [--quality ...] [--yes | --dry-run] [--idempotency-key KEY]
+        [--transparent] [--chroma-key green|magenta] [--direction VIEW] [--aspect-ratio 1:1] [--quality ...]
+        [--yes | --dry-run] [--idempotency-key KEY]
 """
 
 from __future__ import annotations
@@ -708,6 +710,20 @@ def still_prompt(prompt: str, *, view: str | None = None, facing: str | None = N
     return parts
 
 
+class _Unnamed(str):
+    """A flag's default that says the flag was not named: the same word wherever it is used, told apart from that
+    word named (a plain `str`, from the command line or a keyword of `run`) by its type alone."""
+
+
+# `--chroma-key` left out: magenta, as it always was on a local provider. The cloud's own default is green, so it
+# sends the key only when named (`chroma_key_named`).
+CHROMA_KEY_UNNAMED = _Unnamed(MAGENTA)
+
+
+def chroma_key_named(value: object) -> bool:
+    return not isinstance(value, _Unnamed)
+
+
 # The flags `gen` has for `--provider cloud` alone, by their argparse names, each with the value it has when not
 # given. A local provider has nothing to do with one, so it is refused by name before the provider is built.
 CLOUD_ONLY_FLAGS: dict[str, Any] = {"character": None, "yes": False, "dry_run": False, "idempotency_key": None}
@@ -861,7 +877,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "colours after the matte. off (default) publishes the matte as it is; auto runs it where it "
         "applies (chroma strategy, a subject interior); palette demands it",
     )
-    parser.add_argument("--chroma-key", choices=sorted(chroma_mod.KEYS), default=MAGENTA)
+    parser.add_argument("--chroma-key", choices=sorted(chroma_mod.KEYS), default=CHROMA_KEY_UNNAMED,
+                        help=f"the key background a chroma-keyed --transparent image is drawn on (default {MAGENTA}); "
+                        f"on --provider {PROVIDER_CLOUD} the cloud's own green unless named")
     parser.add_argument("--facing", choices=(*facing_mod.FACINGS, "preserve"), default="preserve", help="with --ref: required direction; preserve (default) leaves prompt and pixels unchanged")
     parser.add_argument("--facing-fix", choices=facing_mod.FIXES, default="none", help="with --ref and --facing: record only (none, default), or opt into mirror / one regen")
     parser.add_argument("--direction", choices=handed_mod.VIEWS, help="draw the still at this sprite view: the engine's view sentence is added to the prompt (side and diagonal views also take --facing right|left)")
@@ -887,8 +905,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--workdir", type=Path, help="reuse this working dir instead of a temp dir")
     cloud = parser.add_argument_group(
         f"--provider {PROVIDER_CLOUD}", "the opt-in SpriteGen cloud (docs/cloud.md). It takes --prompt/--prompt-file, "
-        "--out, --transparent, --aspect-ratio, --quality, --direction with --facing, --handed and --body-plan, "
-        "--report and one --ref (a still the cloud made), and refuses the flags that steer the local pipeline")
+        "--out, --transparent, --aspect-ratio 1:1, --quality, --direction, --chroma-key, --report and one --ref (a "
+        "still the cloud made), and refuses the flags that steer the local pipeline and the prompt pieces its "
+        "request has no field for (--facing, --handed, --body-plan)")
     cloud.add_argument("--character", metavar="SLUG", help="the cloud character the still belongs to")
     cloud.add_argument("--yes", action="store_true", help="buy without being asked: the price is still asked and "
                        "said first. Without it, a run with nobody at the terminal exits 2 having sent nothing")
