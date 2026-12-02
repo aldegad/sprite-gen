@@ -257,7 +257,9 @@ scripts and agents. The account is yours: keep the key out of code and do not sh
 **What a model takes is read before anything is bought.** On the login, `--model` names a
 CLI job type (`higgsfield model list --image`), and its declaration comes from `higgsfield
 model get <job type> --json`. The REST API has no model listing, so on the key `--model`
-names one of the endpoints whose pages were read (`higgsfield.API_MODELS`).
+names one of the endpoints whose pages were read (`higgsfield.API_MODELS`). A CLI job type
+listed in `higgsfield.API_JOB_TYPES` names its endpoint there; `magi_2` is the one entry
+(`sand/magi-2/image-to-video`).
 `--aspect-ratio`, `--quality` and `--resolution` are sent as the model's own parameters of
 those names, and only when given. A model that does not declare one, or not that value,
 refuses the flag before the call. So does a `--ref` on a model that takes no references or
@@ -303,7 +305,7 @@ text check `unverified`. Transparency is `chroma`
 | Written new | What it does |
 |---|---|
 | `higgsfield.login`, `api_key`, `resolve_credential`, `rejected_fix`, `announce` | the two routes and their refusals |
-| `higgsfield.Spec`, `API_MODELS`, `default_model`, `model_spec`, `params_for`, `check_media` | what a model takes, read before the purchase |
+| `higgsfield.Spec`, `API_MODELS`, `API_JOB_TYPES`, `default_model`, `model_spec`, `params_for`, `check_media` | what a model takes, read before the purchase |
 | `higgsfield.run_job`, `wait_job`, `_cli_create`, `_cli_wait`, `_api_create`, `_upload`, `_api_wait`, `_download`, `JobUnfinished` | one job on either route |
 | `higgsfield_provider.HiggsfieldProvider` | the `gen` adapter |
 | `video._generate_higgsfield`, `_resume_higgsfield`, `_validate_higgsfield`, `_higgsfield_clip`, `_publish_clip`, `_grok_only` | `video` / `video-resume` on Higgsfield, extend and edit refused |
