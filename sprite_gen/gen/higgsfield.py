@@ -20,7 +20,8 @@ A login that is here but fails never switches to the key, and neither route is t
 What a model takes is the model's own declaration, read before anything is bought, so a flag it does not take is
 refused instead of dropped (No Silent Fallback). On the CLI that is `higgsfield model get <job_type> --json`; the
 REST API documents its models one page each and offers no listing, so `API_MODELS` holds the endpoints whose pages
-were read (docs.higgsfield.ai, 2026-12-01), and `--model` names one of those there.
+were read (docs.higgsfield.ai, 2026-12-01; MAGI-2's in the model catalog, 2026-12-02), and `--model` names one of
+those there, or the CLI job type that is one of them (`API_JOB_TYPES`).
 
 One job: create, wait, download. On the CLI `higgsfield generate create <job_type> --<param>=<value>... --json`
 answers the new job ids, local media paths are uploaded by the binary itself (`--image-references=`,
@@ -91,6 +92,7 @@ DEFAULT_VIDEO_MODEL = "seedance_2_0_mini"
 API_DEFAULT_IMAGE_MODEL = "xai/grok-imagine-image-2.0"
 API_IMAGE_TO_VIDEO = "bytedance/seedance-2.0/image-to-video"
 API_REFERENCE_TO_VIDEO = "bytedance/seedance-2.0/reference-to-video"
+API_MAGI_2 = "sand/magi-2/image-to-video"
 
 DONE = "completed"
 POLICY_STATUS = "nsfw"
@@ -138,6 +140,10 @@ def _api(name: str, kind: str, params: dict[str, dict[str, Any]], media: dict[st
 # The REST endpoints whose pages were read (docs.higgsfield.ai/docs/models/..., 2026-12-01): grok-image-2
 # generate-and-edit, z-image-turbo generate, seedance-2 image-to-video and reference-to-video, kling-3 standard and
 # pro image-to-video. Kling names its pinned last frame `last_image_url`, Seedance `end_image_url`.
+# MAGI-2 image-to-video has no page there. The index of those docs (/docs/llms.txt) names the model catalog as where
+# a model's endpoint and schema are, and its page there was read (2026-12-02):
+# console.higgsfield.ai/models/sand/magi-2/image-to-video. A closed schema (`additionalProperties: false`): a start
+# frame, an end frame under Seedance's name, 4..30 s, 1080p alone, and sound unless `generate_audio` is false.
 API_MODELS: dict[str, Spec] = dict((
     _api(API_DEFAULT_IMAGE_MODEL, KIND_IMAGE, {
         "aspect_ratio": _enum("auto", "1:1", "1:2", "2:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"),
@@ -155,7 +161,15 @@ API_MODELS: dict[str, Spec] = dict((
         {ROLE_REFS: "image_urls"}, required=(ROLE_REFS,), most={ROLE_REFS: 9}),
     *(_api(f"kling-video/v3.0/{tier}/image-to-video", KIND_VIDEO, {"duration": _span(3, 15)},
            {ROLE_START: "image_url", ROLE_END: "last_image_url"}, required=(ROLE_START,)) for tier in ("std", "pro")),
+    _api(API_MAGI_2, KIND_VIDEO, {
+        "duration": _span(4, 30), "resolution": _enum("1080p"), "generate_audio": _BOOLEAN,
+        "aspect_ratio": _enum("21:9", "16:9", "4:3", "1:1", "3:4", "9:16")},
+        {ROLE_START: "image_url", ROLE_END: "end_image_url"}, required=(ROLE_START,)),
 ))
+# A CLI job type that names one of those endpoints on the key: `--model magi_2` animates a still there as it does on
+# the login (the job type's reference and text modes are other endpoints, not in the table), and the charge line and
+# the report name the endpoint. The login route turns no name into another.
+API_JOB_TYPES = {"magi_2": API_MAGI_2}
 
 
 # --- credentials ---------------------------------------------------------------------------------------------
@@ -282,9 +296,10 @@ def default_model(credential: Credential, kind: str, *, refs: bool = False) -> s
 
 
 def model_spec(credential: Credential, model: str, kind: str, *, who: str) -> Spec:
-    """`model`'s declaration on the route `credential` runs: the CLI's `model get`, or the documented table."""
+    """`model`'s declaration on the route `credential` runs: the CLI's `model get`, or the documented table, where
+    a job type in `API_JOB_TYPES` is its endpoint."""
     if credential.source == AUTH_SOURCE_API_KEY:
-        spec = API_MODELS.get(model)
+        spec = API_MODELS.get(API_JOB_TYPES.get(model, model))
         if spec is None:
             raise SystemExit(f"{who}: {model!r} is not one of the API endpoints sprite-gen has documented parameters "
                              f"for ({', '.join(name for name, s in API_MODELS.items() if s.kind == kind)}); a CLI job "
