@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""`sprite-gen pull` (docs/cloud.md): the bundle checked by its sha256, `anim.json` held to the flat contract Unity's
-JsonUtility reads, the folder swapped in whole with what the pull did not write kept, `pivots.json` merged, and
-normal maps drawn beside every frame. Against the stand-in cloud on 127.0.0.1 (tests/cloud_service.py)."""
+"""`sprite-gen pull` (docs/cloud.md): the bundle checked by its sha256 and asked for again once when the character
+changed under it, `anim.json` held to the flat contract Unity's JsonUtility reads, the folder swapped in whole with
+what the pull did not write kept, the base still keyed off its chroma background, `pivots.json` merged, and normal
+maps drawn beside every frame and the still. Against the stand-in cloud on 127.0.0.1 (tests/cloud_service.py)."""
 from __future__ import annotations
 
 import hashlib
@@ -17,6 +18,7 @@ from PIL import Image
 from cloud_service import bundle, cloud, png, run_cli, sign_in  # noqa: F401  (cloud is a fixture)
 
 BUNDLE = "/api/cli/characters/caryl/bundle"
+ZIP = "/api/cli/bundles/rev{}/bundle.zip"
 
 
 def _unzipped(data: bytes) -> dict[str, bytes]:
@@ -32,6 +34,16 @@ def _pull(out: Path, *more: str) -> list[str]:
     return ["pull", "--character", "caryl", "--out", str(out), *more]
 
 
+def _assert_keyed(laid: Path, delivered: bytes) -> None:
+    """`laid` is the still `delivered` on its chroma background with that background taken out: clear at the
+    corner, the figure as it was drawn."""
+    figure = (24, 38)  # inside the stand-in's still (`cloud_service.bundle`, 48 x 76)
+    with Image.open(io.BytesIO(delivered)) as source, Image.open(laid) as picture:
+        sent, kept = source.convert("RGBA"), picture.convert("RGBA")
+        assert sent.getpixel((0, 0))[3] == 255  # delivered on its key, opaque
+        assert kept.getpixel((0, 0)) == (0, 0, 0, 0) and kept.getpixel(figure) == sent.getpixel(figure)
+
+
 @pytest.fixture
 def out(cloud, tmp_path) -> Path:
     sign_in(cloud)
@@ -44,7 +56,7 @@ def test_pull_checks_the_bundle_and_lays_the_unity_tree(cloud, out, capsys) -> N
     info, fetched = cloud.requests
     assert (info.method, info.route) == ("GET", BUNDLE)
     assert info.query == {"only_approved": "false", "format": "unity"}
-    assert fetched.route == "/files/bundle/bundle.zip"
+    assert fetched.route == ZIP.format(12) and "authorization" in info.headers
 
     sent = _unzipped(cloud.bundle_zip)
     laid = _tree(out)
@@ -57,6 +69,9 @@ def test_pull_checks_the_bundle_and_lays_the_unity_tree(cloud, out, capsys) -> N
     assert sync["sha256"] == hashlib.sha256(cloud.bundle_zip).hexdigest()
     assert sync["files"] == sorted(["anim.json", "effects_manifest.json", *frames]) and sync["pulled_at"].endswith("Z")
     assert (said["kind"], said["revision"], said["dry_run"]) == ("sprite-gen-cloud-pull-report", 12, False)
+    # the bundle names its character as an object: its id is what the record keeps
+    assert said["character_id"] == "char-1"
+    assert said["base_still"] == {"file": "caryl.png", "chroma_key": "green", "keyed_here": False}
     assert said["states"] == [{"name": "Idle", "frames": 2}, {"name": "Run", "frames": 3}]
     # the still and its pivots belong to the Sprites folder: without --sprites-out they are said, not laid here
     assert said["sprites"] is None and sorted(said["skipped"]) == ["caryl.png", "pivots.json"]
@@ -174,9 +189,10 @@ def test_pivots_are_merged_keeping_every_key_already_there_and_the_base_still_is
     merged = json.loads((sprites / "pivots.json").read_text(encoding="utf-8"))
     assert merged == {"hero": [0.4632, 0.0], "caryl": [0.5, 0.01], "smith": [0.5393, 0.0]}
     assert list(merged) == ["hero", "caryl", "smith"]  # a key already there keeps its place
-    assert (sprites / "caryl.png").read_bytes() == _unzipped(cloud.bundle_zip)["caryl.png"]
+    _assert_keyed(sprites / "caryl.png", _unzipped(cloud.bundle_zip)["caryl.png"])
     assert sorted(p.name for p in sprites.iterdir()) == ["caryl.png", "hero.png", "pivots.json"]
     assert said["sprites"] == {"dir": str(sprites.resolve()), "files": ["caryl.png", "pivots.json"]}
+    assert said["base_still"] == {"file": "caryl.png", "chroma_key": "green", "keyed_here": True}
     assert said["skipped"] == [] and "pivots.json" not in _tree(out) and "caryl.png" not in _tree(out)
 
 
@@ -204,6 +220,75 @@ def test_with_normals_draws_a_normal_map_beside_every_frame_and_the_still(cloud,
     sync = json.loads((out / ".spritegen-sync.json").read_text(encoding="utf-8"))
     assert "Idle/idle_00_n.png" in sync["files"] and sync["with_normals"] is True
     assert said["sprites"]["files"] == ["caryl.png", "caryl_n.png", "pivots.json"]
+
+
+def test_a_base_still_on_magenta_is_keyed_on_magenta(cloud, out, capsys) -> None:
+    sprites = out.parent.parent / "Sprites"
+    cloud.bundle_zip = bundle(still_key="magenta")
+    cloud.base_still_key = "magenta"
+    assert run_cli(_pull(out, "--sprites-out", str(sprites), "--json")) == 0
+    _assert_keyed(sprites / "caryl.png", _unzipped(cloud.bundle_zip)["caryl.png"])
+    said = json.loads(capsys.readouterr().out)
+    assert said["base_still"] == {"file": "caryl.png", "chroma_key": "magenta", "keyed_here": True}
+
+
+def test_a_base_still_not_on_the_key_the_bundle_names_changes_nothing(cloud, out, capsys) -> None:
+    """Keyed on a colour it is not drawn on, the matte would take the figure with the ground: refused before the
+    folder is touched."""
+    sprites = out.parent.parent / "Sprites"
+    cloud.base_still_key = "magenta"  # the zip's still is on green
+    assert run_cli(_pull(out, "--sprites-out", str(sprites))) == 1
+    assert "magenta" in capsys.readouterr().err and not out.exists() and not sprites.exists()
+
+
+def test_a_bundle_with_no_base_still_lays_none(cloud, out, capsys) -> None:
+    sprites = out.parent.parent / "Sprites"
+    cloud.bundle_zip = bundle(still=False)
+    assert run_cli(_pull(out, "--sprites-out", str(sprites), "--with-normals", "--json")) == 0
+    said = json.loads(capsys.readouterr().out)
+    assert said["base_still"] is None and said["sprites"]["files"] == ["pivots.json"]
+
+
+def test_a_base_still_the_bundle_names_and_does_not_hold_is_refused(cloud, out, monkeypatch, capsys) -> None:
+    answer = cloud.answer
+
+    def naming_another(asked):
+        status, headers, data = answer(asked)
+        if asked.route == BUNDLE:
+            data = {**data, "base_still": {"file": "ghost.png", "chroma_key": "green", "keyed": False}}
+        return status, headers, data
+
+    monkeypatch.setattr(cloud, "answer", naming_another)
+    assert run_cli(_pull(out)) == 1
+    assert "ghost.png" in capsys.readouterr().err and not out.exists()
+
+
+def test_a_bundle_the_character_changed_under_is_asked_for_again_once(cloud, out, capsys) -> None:
+    """The signed address is the bundle as it was asked for: edited since, the download is 409 bundle_changed,
+    and the pull asks for the bundle again and lays the new one."""
+    cloud.edits = [bundle(states={"Idle": 1, "Attack1": 2})]
+    assert run_cli(_pull(out, "--json")) == 0
+    printed = capsys.readouterr()
+    assert [a.route for a in cloud.requests] == [BUNDLE, ZIP.format(12), BUNDLE, ZIP.format(13)]
+    said = json.loads(printed.out)
+    assert said["revision"] == 13 and said["states"] == [{"name": "Idle", "frames": 1}, {"name": "Attack1", "frames": 2}]
+    assert (out / "Attack1" / "attack1_01.png").is_file()
+    assert json.loads((out / ".spritegen-sync.json").read_text(encoding="utf-8"))["revision"] == 13
+    assert "changed" in printed.err
+
+
+def test_a_bundle_changed_again_on_the_second_ask_changes_nothing(cloud, out, capsys) -> None:
+    cloud.edits = [bundle(states={"Idle": 1}), bundle(states={"Idle": 2})]
+    assert run_cli(_pull(out)) == 1
+    assert [a.route for a in cloud.requests] == [BUNDLE, ZIP.format(12), BUNDLE, ZIP.format(13)]
+    assert "bundle_changed" in capsys.readouterr().err and not out.exists()
+
+
+def test_an_empty_bundle_is_said_with_the_way_to_fill_it(cloud, out, capsys) -> None:
+    cloud.bundle_empty = True
+    assert run_cli(_pull(out, "--only-approved")) == 1
+    err = capsys.readouterr().err
+    assert "409 bundle_empty" in err and "sprite-gen open" in err and not out.exists()
 
 
 def _anim(**changes) -> dict:

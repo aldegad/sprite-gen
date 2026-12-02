@@ -106,6 +106,27 @@ def test_a_local_generation_reads_no_sign_in_and_calls_nothing(cloud, tmp_path, 
     assert cloud.requests == []
 
 
+@pytest.mark.parametrize("flags, key", [([], "magenta"), (["--chroma-key", "green"], "green"),
+                                        (["--chroma-key", "magenta"], "magenta")])
+def test_a_local_run_keys_on_the_key_it_did_before(monkeypatch, tmp_path, flags, key, capsys) -> None:
+    """`--chroma-key` names the cloud's key too, and left out the cloud keeps its own (green): on a local provider
+    it is magenta unless named, as it was."""
+    asked: dict = {}
+
+    class _Result:
+        def to_dict(self) -> dict:
+            return {"kind": "sprite-gen-image-report", "provider": "grok"}
+
+    def generate_image(provider, prompt, out, **kwargs):
+        asked.update(kwargs, provider=provider)
+        return _Result()
+
+    monkeypatch.setattr(gen, "generate_image", generate_image)
+    assert run_cli(["gen", "--provider", "grok", "--prompt", "a knight", "--out", str(tmp_path / "x.png"),
+                    "--transparent", *flags]) == 0
+    assert asked["provider"] == "grok" and asked["chroma_key"] == key
+
+
 def test_the_default_provider_of_gen_is_resolved_as_it_was(monkeypatch, tmp_path, capsys) -> None:
     monkeypatch.setenv("SPRITE_GEN_DEFAULT_PROVIDER", "grok")
     monkeypatch.setattr(gen, "_make_provider", lambda name, *, keep_session: _Local())
@@ -166,13 +187,16 @@ def test_the_five_commands_run_end_to_end_with_no_ffmpeg_img2webp_or_rife_on_pat
         assert refused.returncode == 2 and len(service.requests) == asked and not still.exists()
         made = json.loads(run("gen", "--provider", "cloud", "--character", "caryl", "--prompt", "caryl",
                               "--transparent", "--out", str(still), "--yes", "--json").stdout)
-        assert made["charged_credits"] == 6 and still.read_bytes() == service.still
+        # delivered on its green ground and keyed here
+        assert made["charged_credits"] == 6 and (made["chroma_key"], made["keyed"]) == ("green", True)
+        assert made["alpha"]["verdict"] == "real-alpha"
 
-        # 3) a state clip and a mirrored bridge, on MAGI-2
+        # 3) a state clip and a mirrored bridge over it, on MAGI-2
         state = json.loads(run("anim", "--provider", "cloud", "--character", "caryl", "--state", "Run", "--still",
-                               str(still), "--yes", "--json").stdout)
+                               str(still), "--prompt", "a jogging run cycle", "--yes", "--json").stdout)
         bridge = json.loads(run("anim", "--provider", "cloud", "--character", "caryl", "--bridge", "Turn", "--from",
-                                "Idle:first", "--to", "Idle:mirror:first", "--yes", "--json").stdout)
+                                "Run:first", "--to", "Run:mirror:first", "--prompt", "turns around", "--yes",
+                                "--json").stdout)
         assert [state["items"][0]["status"], bridge["items"][0]["status"]] == ["succeeded", "succeeded"]
         assert service.charged == [6, 70, 70]
         assert {a.body["model"] for a in service.requests if a.route.endswith(("/states", "/transitions"))} == {"magi_2"}
@@ -186,6 +210,7 @@ def test_the_five_commands_run_end_to_end_with_no_ffmpeg_img2webp_or_rife_on_pat
         pulled = json.loads(run("pull", "--character", "caryl", "--out", str(anim_dir), "--sprites-out", str(sprites),
                                 "--only-approved", "--with-normals", "--json").stdout)
         assert pulled["normals"] == 6 and (anim_dir / "Idle" / "idle_00_n.png").is_file()
+        assert pulled["base_still"] == {"file": "caryl.png", "chroma_key": "green", "keyed_here": True}
         assert json.loads((sprites / "pivots.json").read_text(encoding="utf-8")) == {"caryl": [0.4632, 0.0]}
 
         run("logout")

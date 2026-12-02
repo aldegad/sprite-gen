@@ -85,7 +85,21 @@ def test_login_with_a_coupon_sends_it_to_the_authorize_page_and_says_what_it_add
     (authorize,) = cloud.asked("/oauth/cli/authorize")
     assert authorize.query["coupon"] == "COP-8K2M-9X4P" and cloud.coupons == ["COP-8K2M-9X4P"]
     out = capsys.readouterr().out
-    assert "COP-8K2M-9X4P" in out and "1600" in out
+    assert "COP-8K2M-9X4P" in out and "800 credits added" in out and "credits: 1600" in out
+
+
+@pytest.mark.parametrize("code, meaning", [("coupon_not_found", "no such coupon"),
+                                           ("coupon_expired", "expired"),
+                                           ("coupon_exhausted", "another account"),
+                                           ("coupon_already_redeemed", "this account redeemed it already"),
+                                           ("coupon_rate_limited", "later")])
+def test_a_coupon_the_cloud_refuses_is_said_and_the_sign_in_goes_through(cloud, browser, capsys, code, meaning) -> None:
+    """A coupon is refused in the token answer's `coupon_result`, not by an HTTP refusal: the sign-in is kept."""
+    cloud.coupon_error = code
+    assert run_cli(["login", "--origin", cloud.origin, "--coupon", "COP-8K2M-9X4P"]) == 0
+    out = capsys.readouterr().out
+    assert "COP-8K2M-9X4P" in out and code in out and meaning in out and "credits: 800" in out
+    assert session.read()["origin"] == cloud.origin and cloud.coupons == []
 
 
 class _Reader(io.TextIOBase):
@@ -154,11 +168,15 @@ def test_logout_removes_the_file_and_calls_nothing(cloud, capsys) -> None:
 
 def test_whoami_prints_the_account_as_one_json_object(cloud, capsys) -> None:
     kept = sign_in(cloud)
+    cloud.character("caryl")
     assert run_cli(["whoami", "--json"]) == 0
     said = json.loads(capsys.readouterr().out)
+    # the answer's `ok` is the wire's word that it is an answer, not part of the account
     assert said == {"kind": "sprite-gen-cloud-whoami", "signed_in": True, "origin": cloud.origin, "user_id": "user-1",
                     "email": cloud.email, "credits": 800, "credits_seq": 7,
-                    "active_characters": [{"slug": "caryl", "name": "Caryl"}]}
+                    "active_characters": [{"id": "char-1", "slug": "caryl", "name": "caryl", "export_revision": 12,
+                                           "has_base_still": False, "updated_at": "2026-12-02T03:20:31.000Z",
+                                           "board_url": f"{cloud.origin}/animator/char-1"}]}
     (me,) = cloud.requests
     assert (me.method, me.route) == ("GET", "/api/cli/me")
     assert me.headers["authorization"] == f"Bearer {kept['access_token']}"
@@ -166,9 +184,26 @@ def test_whoami_prints_the_account_as_one_json_object(cloud, capsys) -> None:
 
 def test_whoami_for_a_person_reads_as_lines(cloud, capsys) -> None:
     sign_in(cloud)
+    cloud.character("caryl")
     assert run_cli(["whoami"]) == 0
     out = capsys.readouterr().out
     assert cloud.email in out and "800" in out and "caryl" in out and not out.lstrip().startswith("{")
+
+
+def test_an_answer_without_ok_true_is_not_taken_for_the_clouds(cloud, monkeypatch, capsys) -> None:
+    """Every answer of the cloud's carries `"ok": true`: a 200 without it is no answer of the contract's (another
+    service at the origin, a proxy's page) and is not read as an account."""
+    sign_in(cloud)
+    answer = cloud.answer
+
+    def without_ok(asked):
+        status, headers, data = answer(asked)
+        return status, headers, {k: v for k, v in data.items() if k != "ok"} if isinstance(data, dict) else data
+
+    monkeypatch.setattr(cloud, "answer", without_ok)
+    assert run_cli(["whoami", "--json"]) == 1
+    printed = capsys.readouterr()
+    assert '"ok": true' in printed.err and cloud.email not in printed.out
 
 
 def test_whoami_signed_out_calls_nothing_and_exits_1(cloud, capsys) -> None:
