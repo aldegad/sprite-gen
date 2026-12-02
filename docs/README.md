@@ -125,6 +125,12 @@ grouping is derived from `sprite_gen/_modules.py`, the one taxonomy table.
 |---|---|
 | [qa-motion.md](qa-motion.md) | Motion Continuity of an image row (Pipeline A) — the blocking judgement of a row as motion |
 
+## Cloud (opt-in)
+
+| Doc | Owns |
+|---|---|
+| [cloud.md](cloud.md) | The opt-in SpriteGen cloud's five commands, with no local setup: `login` / `logout` / `whoami` (loopback PKCE, the token file), `gen --provider cloud` and `anim --provider cloud` on MAGI-2 (no silent spend: the quote, the confirmation, exit code 2, the `Idempotency-Key`), `open`, and `pull` (the bundle's checks, the folder swap that keeps the game engine's own files, merged pivots, `--with-normals`); and what the cloud leaves alone |
+
 ## Runtime & process
 
 | Doc | Owns |

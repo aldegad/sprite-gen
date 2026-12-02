@@ -71,6 +71,30 @@ Ask it in these words, with the reason from the line's `cause` (`login`: "로그
 > 2. 그록으로 만들기
 > 3. 멈추기
 
+## Cloud Animator Mode (`--provider cloud`, Optional)
+
+Use `--provider cloud` only when the user asks for it: they want no local setup (no `ffmpeg`, `img2webp`, RIFE or provider login), want to look at and approve animations on the visual 2D Animator Board, or hold a SpriteGen coupon. It spends SpriteGen credits. The local providers (`codex`, `grok`, `openai`, `higgsfield`, `antigravity`) are unchanged and stay the default: never move a request to the cloud on your own. No other section of this skill reads the cloud sign-in or calls the cloud. Contract: [cloud](docs/cloud.md).
+
+### Deterministic 5-Command Flow
+
+Steps 2 and 3 spend credits. Run each first with `--dry-run` in place of `--yes`, tell the user the price it prints, and run it with `--yes` once they agree.
+
+1. Check the sign-in once: `sprite-gen whoami --json`. Signed out (exit 1, `"signed_in": false`), have the user run `sprite-gen login` (or `sprite-gen login --coupon <CODE>`); it opens their browser.
+2. Base character still: `sprite-gen gen --provider cloud --character <slug> --prompt "..." --transparent --out <path> --yes --json`. Keep `<path>.cloud.json` beside the picture: step 3 names the still by that receipt.
+3. Motion, every clip on MAGI-2 (`--model magi_2`, the default and the one model; `--duration 4` by default):
+   - State: `sprite-gen anim --provider cloud --character <slug> --state <Idle|Run|Attack1|Roll> --still <path> --model magi_2 --duration 4 --yes --json`
+   - Bridge: `sprite-gen anim --provider cloud --character <slug> --bridge <Turn|IdleToRun> --from <State:anchor> --to <State:anchor> --model magi_2 --duration 4 --yes --json` (`--from Idle:first --to Idle:mirror:first` is a turn)
+   - Several at one price: `sprite-gen anim --provider cloud --character <slug> --spec <plan.json> --yes --json`
+4. Open the Web 2D Animator Board for the user's review and approval: `sprite-gen open --character <slug>`. **Stop and wait for the user to exclude bad frames, check the foot baseline and the effect timing, and confirm on the board.**
+5. Pull the approved frames into the game project: `sprite-gen pull --character <slug> --out <unity-anim-dir> --sprites-out <unity-sprites-dir> --only-approved --with-normals --json`. It keeps Unity's own files in the folder (`.meta`, the clips it built) and draws the normal maps on this machine.
+
+### Guardrails
+
+- No silent spend. Run the paid command with `--dry-run` first, tell the user the price and the balance, and pass `--yes` only after they agree. Without `--yes` an agent's run exits **2** having sent nothing: that is a question for the user, not a failure.
+- Never retry a paid command blind. A run that got no answer names its `--idempotency-key`; run the same command again with that key, which buys nothing twice.
+- Never answer a refused cloud run by switching to a local provider, or a local one by switching to the cloud, without asking.
+- Never use remote chat or MCP for this when the local `sprite-gen` CLI is available.
+
 ## Side-view facing
 
 Keep the side still, canvas placement and motion prompt facing the same direction.
@@ -111,6 +135,7 @@ front-facing observations also remain unchanged. Mirroring does not preserve lef
 | Image or edit on Antigravity (안티그래비티, `agy`) | `gen --provider antigravity [--ref …]` (up to three) — the official `agy` CLI on its own login only (run `agy` to sign in); no key, no clips (`video` refuses it), no vision call. Google's terms permit it and its FAQ does not match: read [Terms](docs/gen.md#antigravity--the-agy-cli-login) before using it with an account | [gen](docs/gen.md#antigravity--the-agy-cli-login) |
 | Pixel art the model draws directly as a grid, 8–48 px, on your Claude subscription (`claude` signed in), or without one on `ANTHROPIC_API_KEY`, **billed per call** | `pixel-draw` | [pixel-draw](docs/pixel-draw.md) |
 | Image generation with no login available (server, container, SaaS) | `gen --provider openai` — server/SaaS route on `OPENAI_API_KEY`, **billed per call**, never a default; it runs only when named, or when the user chose it for a codex that cannot run | [gen](docs/gen.md#subscription-first--openai-runs-only-when-you-chose-it) |
+| Stills and motion clips on the SpriteGen cloud with no local setup, **billed in SpriteGen credits**, never a default: only when the user asks for the cloud | `login`, `gen --provider cloud`, `anim --provider cloud`, `open`, `pull --with-normals` | [cloud](docs/cloud.md) |
 | Base and direction anchors | `anchor` | [directional-anchor-workflow](docs/directional-anchor-workflow.md) |
 | Curation view or existing image candidates | `curation`, `unpack-atlas --pngs-dir` | [curation](docs/curation.md) |
 | Uniform background removal or imported sheets | `cutout`, `slice-sheet` | [sheet-slicing](docs/sheet-slicing.md) |

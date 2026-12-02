@@ -28,6 +28,13 @@ The strategy is declared **once**, on the adapter (`Provider.transparency`), and
 the only place that says what a backend can do. See
 [Transparent output](#transparent-output--strategy-per-provider).
 
+`--provider cloud` is none of these providers and none of this page: it hands the
+request to the opt-in SpriteGen cloud, which draws the still on the credits of a
+`sprite-gen login`, after the price was asked and confirmed. It runs only when
+named. It is never a default, `gen-set`, `logo` and rerolls do not take it, and a
+run on a provider above reads no cloud sign-in and calls no cloud. Its flags, its
+refusals and its report are in [cloud.md](cloud.md#gen---provider-cloud-one-still).
+
 ## Subscription first — `openai` runs only when you chose it
 
 `codex`, `grok`, `antigravity` and `higgsfield` (on its CLI login) run on a subscription the user already pays for. `openai`

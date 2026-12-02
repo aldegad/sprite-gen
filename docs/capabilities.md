@@ -16,7 +16,7 @@ and the parser built from it). A verb or flag added to the CLI is listed with
 nothing else written, and an argument `--help` hides is not listed either. The one
 fact the parser does not hold is which providers a verb may call. That is the table
 `PROVIDER_CALLS` in `sprite_gen/workflow/capabilities.py`, the only place it is
-written. `tests/workflow/test_capabilities.py` checks the list against the parser and
+written, with `CLOUD_CALLS` beside it for the verbs that call the opt-in cloud. `tests/workflow/test_capabilities.py` checks the list against the parser and
 against every verb's printed options.
 
 ## The document
@@ -25,7 +25,7 @@ against every verb's printed options.
 |---|---|
 | `kind` | `sprite-gen-capabilities` |
 | `version` | the installed package's version (`unknown` from a bare checkout) |
-| `providers` | per provider (`openai`, `xai`, `anthropic`, `higgsfield`): `base_url_env` (the variable that moves its calls), `base_url` (the documented address used when it is unset), `key_env` (its API key), and `key_env_pair` where the key may also be given as two variables, its id and its secret (`higgsfield`: `HF_API_KEY_ID`, `HF_API_KEY_SECRET`); docs/gen.md, [provider addresses](gen.md#provider-addresses) |
+| `providers` | per provider (`openai`, `xai`, `anthropic`, `higgsfield`): `base_url_env` (the variable that moves its calls), `base_url` (the documented address used when it is unset), `key_env` (its API key), and `key_env_pair` where the key may also be given as two variables, its id and its secret (`higgsfield`: `HF_API_KEY_ID`, `HF_API_KEY_SECRET`); docs/gen.md, [provider addresses](gen.md#provider-addresses). And `cloud`, the opt-in SpriteGen cloud, which has no key and no address variable: `base_url` (the documented origin) and `login` (`sprite-gen login`, which signs in at it or at `--origin`); [cloud.md](cloud.md) |
 | `logins_env` | `SPRITE_GEN_LOGINS`, where `off` turns subscription logins off ([subscription logins off](gen.md#subscription-logins-off)) |
 | `codex_driver` | the model and effort a codex generation runs on with no `--model`: `model`, `effort`, `model_from` and `effort_from` (`saved` or `built-in`), and `built_in` (`model`, `effort`); [the codex driver model](gen.md#the-codex-driver-model) |
 | `verbs` | every verb, in the order of `sprite-gen --help`'s table |
@@ -42,7 +42,7 @@ Each verb:
 | `domain` | its group in `sprite-gen --help` (`sprite_gen/_modules.py`) |
 | `description` | the line `sprite-gen --help` prints for it |
 | `providers` | the providers it may call over HTTP; absent when it calls none |
-| `paid` | whether running it may be billed by a provider: true for every verb that calls one, except `video-resume`, which asks for a clip an earlier run bought |
+| `paid` | whether running it may be billed by a provider: true for every verb that calls one, except `video-resume`, which asks for a clip an earlier run bought, and the cloud's `login`, `whoami` and `pull`, which buy nothing |
 | `old_names` | earlier names that still run it (`video-follow` for `video-sway`) |
 | `args` | its arguments, in the order `--help` lists them |
 | `exclusive` | groups of which at most one is given: `one_of` (argument names), `required` when one must be |
@@ -75,5 +75,8 @@ its `--help` and its doc ([docs/README.md](README.md)).
 | `video`, `video-set` | `xai`, `higgsfield` (`--provider higgsfield`, `video-set --video-provider higgsfield`) | yes |
 | `video-extend`, `video-edit` | `xai` | yes |
 | `video-resume` | `xai`, `higgsfield` (`--provider higgsfield`) | no |
+| `gen` | also `cloud`, by `--provider cloud` alone (credits, after the price was asked and confirmed) | yes |
+| `anim` | `cloud` (credits, after the price was asked and confirmed) | yes |
+| `login`, `whoami`, `pull` | `cloud` | no |
 
-Every other verb calls no provider.
+Every other verb calls no provider; of the cloud's own, `logout` and `open` call none.
