@@ -1,11 +1,11 @@
 # The opt-in SpriteGen cloud: five commands with no local setup
 
-> Owns: `sprite-gen login` / `logout` / `whoami`, `gen --provider cloud`, `anim --provider cloud`, `open` and `pull`: the sign-in and its token file, no silent spend (the quote, the confirmation, exit code 2), the `Idempotency-Key`, a cloud still's receipt, the `anim` spec file, the pull's checks and folder swap, `--with-normals`, the requests each verb sends, and what the cloud leaves alone · Index: [docs/README.md](README.md)
+> Owns: `sprite-gen login` / `logout` / `whoami`, `gen --provider cloud`, `anim --provider cloud`, `open` and `pull`: the sign-in and its token file, no silent spend (the quote, the confirmation, exit code 2), the `Idempotency-Key`, a cloud still's chroma background and its keying here, a cloud still's receipt, the `anim` spec file, what a refusal says, the pull's checks and folder swap, `--with-normals`, the requests each verb sends, and what the cloud leaves alone · Index: [docs/README.md](README.md)
 
 ```bash
 sprite-gen login                                   # once: sign in in the browser
 sprite-gen gen --provider cloud --character caryl --prompt "..." --transparent --out concept/caryl.png --yes
-sprite-gen anim --provider cloud --character caryl --state Run --still concept/caryl.png --yes
+sprite-gen anim --provider cloud --character caryl --state Run --prompt "a jogging run cycle" --yes
 sprite-gen open --character caryl                  # look at the clips, cut and approve them on the board
 sprite-gen pull --character caryl --out Assets/Art/Anim/caryl --sprites-out Assets/Art/Sprites --only-approved --with-normals
 ```
@@ -53,7 +53,10 @@ token. No secret ships in the CLI.
 - `--no-browser` opens none and prints the address on stderr. Open it in a browser
   on this machine: the redirect comes back to `127.0.0.1`.
 - `--coupon CODE` goes to the authorize page with the sign-in, and `login` says what
-  it added.
+  came of it: the credits it added, or why it was not redeemed (`coupon_not_found`,
+  `coupon_expired`, `coupon_exhausted`: another account used it up,
+  `coupon_already_redeemed`: this account did, `coupon_rate_limited`: too many tries
+  for now). A coupon that is not redeemed does not refuse the sign-in.
 - `login` waits five minutes for the browser to come back, then ends with nothing
   kept.
 
@@ -116,26 +119,44 @@ report holds the key under `idempotency_key`.
 
 ```bash
 sprite-gen gen --provider cloud --prompt "..." --out DEST.png [--character SLUG]
-    [--transparent] [--quality LEVEL] [--aspect-ratio 1:1] [--ref CLOUD_STILL.png]
-    [--direction VIEW [--facing right|left]] [--handed ...] [--body-plan ...]
+    [--transparent] [--chroma-key green|magenta] [--direction VIEW]
+    [--quality LEVEL] [--aspect-ratio 1:1] [--ref CLOUD_STILL.png]
     [--report REPORT.json] [--yes | --dry-run] [--idempotency-key KEY] [--json]
 ```
 
 `gen` hands the request to the cloud and runs none of its local pipeline: the cloud
-draws the still, keys its background and stores it. The picture that comes back is
-published unchanged, as a verified PNG.
+draws the still and stores it. It draws a square still on a flat chroma background,
+green unless `--chroma-key magenta` (for a character that is green itself), and
+delivers it as drawn: the cloud keys nothing.
+
+- Without `--transparent` the picture is published as it came, on its chroma
+  background, as a verified PNG.
+- With `--transparent`, a picture with no transparent pixel is keyed here on the key
+  the cloud named (`chroma_key`), by the engine's own matte (`chroma.key_transparent`),
+  and the cut-out is published. One whose background is not that key is not keyed
+  (the matte would take the figure with the ground) and nothing is published. A
+  picture that comes back transparent already is not keyed again. The result is held
+  to the engine's judgment of an alpha band: none is not published, and a transparent
+  part that is small or off the border is published and said on stderr.
 
 | Flag | On the cloud |
 |---|---|
-| `--prompt`, `--prompt-file`, `--out`, `--report` | as on every provider |
-| `--character SLUG` | the cloud character the still belongs to |
-| `--transparent` | sent as `transparent`; a picture that comes back with no transparent pixel is not published, and one whose transparent part is small or off the border is published and said on stderr |
-| `--quality`, `--aspect-ratio` | sent when given; left out, the cloud's own default |
-| `--direction`, `--facing` with it, `--handed`, `--body-plan` | the engine's own prompt pieces, added as for any provider ([prompt-assembly.md](prompt-assembly.md)) |
+| `--prompt`, `--prompt-file`, `--out`, `--report` | as on every provider; the prompt is sent as written, 1 to 2000 characters |
+| `--character SLUG` | the cloud character the still belongs to (1 to 40 of `a-z`, `0-9`, `_`, `-`, a letter or digit at each end). Its first still is its standing still |
+| `--transparent` | sent as `transparent`, and the chroma background keyed here (above) |
+| `--chroma-key green\|magenta` | the background it is drawn on, sent as `chroma_key`; left out, the cloud's green |
+| `--direction VIEW` | the view, sent as `direction` (`side`, `front`, `back`, `front_diagonal`, `back_diagonal`); left out, the cloud's `side`. The cloud writes that view's sentence itself, so none is added to the prompt |
+| `--quality` | sent when given: `low`, `medium`, `high`, `xhigh` or `max`; left out, the cloud's `medium` |
+| `--aspect-ratio` | `1:1` alone, sent when given |
 | `--ref` | one, and a still the cloud made: it is named by its job (see the receipt below) |
 | `--yes`, `--dry-run`, `--idempotency-key` | [no silent spend](#no-silent-spend) |
 | `--json` | accepted on every provider: the report on stdout is one JSON object already |
-| `--model`, `--resolution`, `--alpha-mode`, `--decontam`, `--chroma-key`, `--facing-fix`, `--trim-alpha`, `--layout-guide`, `--white-check`, `--keep-session`, `--workdir`, `--facing` without `--direction` | refused by name before anything is sent: each steers the local pipeline, which the cloud does not run |
+| `--model`, `--resolution`, `--alpha-mode`, `--decontam`, `--facing-fix`, `--trim-alpha`, `--layout-guide`, `--white-check`, `--keep-session`, `--workdir` | refused by name before anything is sent: each steers the local pipeline, which the cloud does not run |
+| `--facing`, `--handed`, `--body-plan` | refused by name before anything is sent: the still request has no field for them, and a second view sentence in the prompt would contradict the cloud's |
+
+An `--aspect-ratio` other than `1:1`, `--quality auto` and a prompt over 2000
+characters are refused before anything is sent, as the cloud would refuse them.
+`--chroma-key` on a local provider is the key it always was: magenta unless named.
 
 `--character`, `--yes`, `--dry-run` and `--idempotency-key` are the cloud's alone. On
 a local provider each is refused by name before the provider runs.
@@ -147,14 +168,16 @@ nothing again.
 
 The report is `"kind": "sprite-gen-cloud-still-report"` with `provider` `cloud`,
 `out`, `job_id`, `charged_credits`, the `quote`, the `idempotency_key`, the
-`receipt` and, with `--transparent`, the `alpha` verdict.
+`receipt`, the `chroma_key` the cloud drew it on, `keyed` (whether that background
+was taken out here) and, with `--transparent`, the `alpha` verdict.
 
 ### The receipt beside a cloud still
 
 The cloud's CLI API takes no upload. `anim --still` and `gen --ref` name a still by
 the job that made it, so a file on disk has to say which job that was. `gen
 --provider cloud` writes that beside the picture, as `<out>.cloud.json`: the origin,
-the job, the character and the picture's sha256.
+the job, the character, the `chroma_key` it was drawn on, whether it was `keyed`
+here, and the published picture's sha256.
 
 A still passed to `--still` or `--ref` is refused, with nothing sent, when it has no
 receipt, when its bytes are not the ones the receipt was written for (the cloud
@@ -164,38 +187,43 @@ origin than the one signed in at. Keep the receipt with the picture when moving 
 ## `anim --provider cloud`: motion clips on MAGI-2
 
 ```bash
-# one state from a still
-sprite-gen anim --provider cloud --character caryl --state Run --still concept/caryl.png
-    [--kind loop|oneshot|phased] [--prompt "..."] [--duration 4]
+# one state, from the character's standing still or from a still the cloud made
+sprite-gen anim --provider cloud --character caryl --state Run --prompt "a jogging run cycle"
+    [--still concept/caryl.png] [--kind loop|oneshot|phased] [--duration 4]
 
 # a bridge between a frame of one state and a frame of another
-sprite-gen anim --provider cloud --character caryl --bridge IdleToRun --from Idle:last --to Run:first
-sprite-gen anim --provider cloud --character caryl --bridge Turn --from Idle:first --to Idle:mirror:first
+sprite-gen anim --provider cloud --character caryl --bridge IdleToRun --from Idle:last --to Run:first --prompt "pushes off into a run"
+sprite-gen anim --provider cloud --character caryl --bridge Turn --from Idle:first --to Idle:mirror:first --prompt "turns around"
 
 # several of both, quoted together and confirmed once
 sprite-gen anim --provider cloud --character caryl --spec anim_plan.json
 ```
 
 Every clip is MAGI-2. `--model` takes `magi_2` alone and is the default;
-`--duration` is whole seconds, 4 by default and never less (a shorter clip is
+`--duration` is whole seconds, 4 by default, from 4 to 30 (another length is
 refused before anything is sent).
 
-- **A state** (`--state NAME --still PATH`) starts from a still the cloud made.
-  `--kind` says how it plays: `loop` (default), `oneshot` or `phased`.
+- **A state** (`--state NAME`) starts from a still: `--still PATH`, one the cloud
+  made, or, without it, the character's standing still (its first still; a
+  character with none is refused by the cloud with `invalid_base_id`). `--kind`
+  says how it plays: `loop` (default), `oneshot` or `phased`.
 - **A bridge** (`--bridge NAME --from STATE[:ANCHOR] --to STATE[:ANCHOR]`) starts
-  from frames of the two states it joins, so it takes no `--still`. An anchor is
-  `first`, `last` or `frame:N`, and `mirror:` before it takes that frame turned over.
-  Left out, a bridge leaves its first state at `last` and enters the next at `first`.
-- `--prompt` says what the motion is. Left out, it is not sent and the cloud writes
-  it from the name.
-- A state's or bridge's name is letters, digits and `_`, starting with a letter: it
+  from frames of the two states it joins, so it takes no `--still`, and both states
+  must have frames to play (else the cloud refuses it with `state_not_ready`). An
+  anchor is `first`, `last` or `frame:N`, and `mirror:` before it takes that frame
+  turned over. Left out, a bridge leaves its first state at `last` and enters the
+  next at `first`.
+- `--prompt` says what the motion is, 1 to 2000 characters. The cloud requires it,
+  so a clip without one is refused before anything is sent.
+- A state's or bridge's name is a letter, then up to 31 letters, digits and `_`: it
   becomes a folder of the export and a state of the game's animator.
 
 The clips are waited for (`--wait`, the default), each up to `--timeout` seconds
 (900). `--no-wait` returns once they are queued. A clip still being made when the
 wait runs out goes on in the cloud; the run says its job, exits 1, and names the
 `--idempotency-key` that waits for it again and buys nothing twice. A clip that
-failed is not made by its key again: the key answers with the same job.
+failed is not made by its key again: the key answers with the same job, and the run
+says the cloud's reason (`error`, `error_message`).
 
 The report is `"kind": "sprite-gen-cloud-anim-report"`: the `quote` and one entry
 in `items` for each clip, with its `type` (`state` or `bridge`), `name`,
@@ -215,10 +243,10 @@ board (`sprite-gen open`) and come to the project with `sprite-gen pull`.
   "duration": 4,
   "states": [
     {"name": "Idle", "prompt": "breathing idle"},
-    {"name": "Attack1", "kind": "oneshot", "duration": 6, "still": "concept/caryl_attack.png"}
+    {"name": "Attack1", "kind": "oneshot", "prompt": "a wide slash", "duration": 6, "still": "concept/caryl_attack.png"}
   ],
   "bridges": [
-    {"name": "Turn", "from": "Idle:first", "to": "Idle:mirror:first"},
+    {"name": "Turn", "from": "Idle:first", "to": "Idle:mirror:first", "prompt": "turns around"},
     {"name": "IdleToRun", "from": "Idle", "to": "Run", "prompt": "push off into a jog"}
   ]
 }
@@ -227,11 +255,11 @@ board (`sprite-gen open`) and come to the project with `sprite-gen pull`.
 | Key | What it holds |
 |---|---|
 | `character` | optional; when there, it is `--character` or the spec is refused |
-| `still` | the still every state starts from unless it names its own |
+| `still` | optional: the still every state starts from unless it names its own; left out, the character's standing still |
 | `model` | optional; `magi_2` or the spec is refused |
-| `duration` | the length of every clip that names none |
-| `states[]` | `name`; optional `kind`, `prompt`, `still`, `duration` |
-| `bridges[]` | `name`, `from`, `to`; optional `prompt`, `duration` |
+| `duration` | the length of every clip that names none, 4 to 30 |
+| `states[]` | `name`, `prompt`; optional `kind`, `still`, `duration` |
+| `bridges[]` | `name`, `from`, `to`, `prompt`; optional `duration` |
 
 A clip's own value comes before the file's and the file's before the flag's
 (`--still`, `--duration`). Paths are read from the spec file's folder. A key the
@@ -242,6 +270,32 @@ The price of the whole spec is asked and said as one sum, and confirmed once. Ea
 clip is bought under its own key, `<key>-<state|bridge>-<name>`, so a spec run
 again under the same `--idempotency-key` buys nothing twice. When the cloud refuses
 one clip, the clips after it are not sent (`not_sent`) and the run exits 1.
+
+A bridge over a state of the same spec waits for it: the states are bought first,
+the ones a bridge joins are waited for, and then the bridges are bought (the rest
+are made side by side meanwhile). With `--no-wait` nothing is waited for, so the
+cloud refuses such a bridge with `state_not_ready`; the same command under the same
+`--idempotency-key` once the states are done buys the bridge and nothing again.
+
+## What a refusal says
+
+A refusal is the status and the cloud's code, on stderr:
+`pull: the cloud refused GET /api/cli/characters/caryl/bundle: 409 bundle_empty (...)`.
+Where the code alone does not say what to do, the line says it, with the fields the
+refusal carries:
+
+| Code | What the line adds |
+|---|---|
+| `insufficient_credits` (402) | too few credits; nothing was bought |
+| `idempotency_key_reused` (409) | the key was given to another request (another prompt, character, state, length or route) and answers that one alone; run it without `--idempotency-key` or under a new one |
+| `invalid_base_id` (400) | no still to film from: pass `--still`, or give the character its standing still first |
+| `still_not_ready` (409) | the still is still being drawn |
+| `state_not_ready` (409) | which state (`state_id`) has no frames to play yet and why (`reason`: `clip_running`, `clip_failed`, `clip_gone`, `no_clip`, `no_frames`) |
+| `bundle_empty` (409) | nothing to pull: no state has frames, or with `--only-approved` none is approved; approve one on the board |
+| `result_expired` (410) | until when the result was kept (`expires_at`) |
+
+Every answer of the cloud's carries `"ok": true`; a success answer without it (another
+service at the origin, a proxy's page) is not used, and the run exits 1.
 
 ## `open`: the animator board
 
@@ -265,14 +319,18 @@ sprite-gen pull --character SLUG --out DIR [--sprites-out DIR] [--only-approved]
 `Assets/.../Anim/<character>`). The pull:
 
 1. asks for the bundle (`GET /api/cli/characters/:slug/bundle`), downloads the zip
-   and checks it against the sha256 the cloud named;
+   and checks it against the sha256 the cloud named. The download address is the
+   bundle as it was asked for: when the character is edited after that, the cloud
+   answers it 409 `bundle_changed`, and the pull asks for the bundle again, once (a
+   second change ends the run with nothing changed);
 2. reads the zip in memory and holds it to the export contract before anything is
    written (below);
 3. builds the new folder beside `--out`: the bundle's files, the normal maps with
    `--with-normals`, the record of what it wrote, and the files of the old folder
    the pull did not write;
 4. swaps the folder in whole, so the project never holds half of an export;
-5. with `--sprites-out`, lays the base still there and merges the pivots.
+5. with `--sprites-out`, lays the base still there, keyed off its chroma
+   background, and merges the pivots.
 
 A failure at any step before the swap leaves the project as it was. `--dry-run`
 does steps 1 and 2 and says what the rest would change.
@@ -285,7 +343,7 @@ The bundle is the tree the game project's importer reads:
 anim.json                    the character and its states
 <State>/<state>_NN.png       each state's frames, at the paths anim.json names
 effects_manifest.json        optional
-pivots.json, <slug>.png      optional: the base still and its pivot, for --sprites-out
+pivots.json, <slug>.png      optional: the base still (on its chroma background) and its pivot, for --sprites-out
 ```
 
 `anim.json` is read by Unity's `JsonUtility`, which reads no nested array and no
@@ -330,8 +388,9 @@ wrote and leaves the rest.
   and of a state folder that is gone, is removed; the `.meta` of a frame that stays
   is kept, so its import settings and its GUID stay.
 
-`.spritegen-sync.json` records the character, the cloud's revision and the bundle's
-sha256, when it was pulled, and every file the pull wrote. `--dry-run` reports the
+`.spritegen-sync.json` records the character and its id (the bundle's `character`
+object), the cloud's revision and the bundle's sha256, when it was pulled, and every
+file the pull wrote. `--dry-run` reports the
 same four lists a pull does: `added`, `updated`, `removed`, `kept`.
 
 Two folders are refused before anything is asked: one that holds another
@@ -349,10 +408,20 @@ kept, in its place, and the bundle's keys are added or updated. A `pivots.json` 
 is not an object stops the pull before anything is written. Without `--sprites-out`
 neither is written, and the report names them under `skipped`.
 
+The frames come with their background out; the base still comes on the chroma key
+it was drawn on. The bundle's answer says so: `base_still` names its file, its
+`chroma_key` and `"keyed": false` (or is `null` where the character has no base
+still). The pull keys it here, as `gen --transparent` keys a still, before it is laid
+and before its normal map is drawn, so the still is a cut-out and the map has a
+silhouette to bend (drawn from the opaque still it would be flat). A still whose
+background is not the key `base_still` names, a key the pull does not know, and a
+`base_still` the zip does not hold stop the pull before anything is written. The
+report's `base_still` holds its file, its key and `keyed_here`.
+
 ### `--with-normals`: normal maps drawn here
 
 `--with-normals` draws a tangent-space normal map (`<name>_n.png`) beside every
-frame, and beside the base still with `--sprites-out`. It runs on this machine, on
+frame, and beside the base still with `--sprites-out` (from the still keyed here). It runs on this machine, on
 Pillow and NumPy alone, and costs no credit.
 
 A painted sprite is flat, so a 2D light has nothing to light. Two heights are added
@@ -371,8 +440,10 @@ the still.
 ## The requests each verb sends
 
 Every call goes to the origin signed in at, with `Authorization: Bearer <access
-token>` and no cookie. A refusal is `{"ok": false, "error": "<code>"}` with its
-status; the line the verb prints names both.
+token>` and no cookie. A success is JSON with `"ok": true` (a first paid start is
+202, the same request again under its key 200, with one body); a refusal is
+`{"ok": false, "error": "<code>"}` with its status, and the line the verb prints
+names both ([what a refusal says](#what-a-refusal-says)).
 
 | Verb | Request | Body or query |
 |---|---|---|
@@ -381,13 +452,13 @@ status; the line the verb prints names both.
 | any, to refresh | `POST /api/cli/token` (no bearer) | `{"grant_type": "refresh_token", "refresh_token"}` |
 | `whoami` | `GET /api/cli/me` | |
 | `gen`, `anim` | `POST /api/cli/quote` | `{"kind": "still", "quality"?, "count"}`; `{"kind": "state_clip"\|"bridge_clip", "model": "magi_2", "duration", "count"}` |
-| `gen` | `POST /api/cli/stills` + `Idempotency-Key` | `{"prompt", "transparent", "character_slug"?, "quality"?, "aspect_ratio"?, "ref_base_id"?}` |
-| `anim --state` | `POST /api/cli/characters/:slug/states` + `Idempotency-Key` | `{"state_name", "kind", "still_job_id", "prompt"?, "model", "duration", "loop"}` |
-| `anim --bridge` | `POST /api/cli/characters/:slug/transitions` + `Idempotency-Key` | `{"name", "from_state", "from_anchor", "to_state", "to_anchor", "prompt"?, "model", "duration"}` |
-| `gen`, `anim` | `GET /api/cli/jobs/:id` | until `succeeded`, `failed` or `canceled` |
-| `gen` | `GET <result_preview_url>` | the still's bytes |
-| `pull` | `GET /api/cli/characters/:slug/bundle` | `only_approved=true\|false`, `format=unity` |
-| `pull` | `GET <bundle_zip_url>` | a signed address: fetched with no bearer when it is on another host |
+| `gen` | `POST /api/cli/stills` + `Idempotency-Key` | `{"prompt", "transparent", "character_slug"?, "quality"?, "aspect_ratio"?, "direction"?, "chroma_key"?, "ref_base_id"?}`; the answer names the `chroma_key` |
+| `anim --state` | `POST /api/cli/characters/:slug/states` + `Idempotency-Key` | `{"state_name", "kind", "still_job_id"?, "prompt", "model", "duration", "loop"}`; no `still_job_id`: the character's standing still |
+| `anim --bridge` | `POST /api/cli/characters/:slug/transitions` + `Idempotency-Key` | `{"name", "from_state", "from_anchor", "to_state", "to_anchor", "prompt", "model", "duration"}` |
+| `gen`, `anim` | `GET /api/cli/jobs/:id` | until `succeeded` or `failed` |
+| `gen` | `GET <result_preview_url>` | the still's bytes, on its chroma background |
+| `pull` | `GET /api/cli/characters/:slug/bundle` | `only_approved=true\|false`, `format=unity`; the answer names the `character` (`id`, `slug`, `name`) and the `base_still` |
+| `pull` | `GET <bundle_zip_url>` | a signed address: fetched with no bearer when it is on another host; a 409 `bundle_changed` asks for the bundle again, once |
 
 `logout` and `open` send nothing.
 
@@ -415,7 +486,8 @@ their own says why.
 | The wait before a request is sent again; the statuses a download is asked again on | `gen.retry.backoff`, `gen.retry.GET_AGAIN` | [gen.md](gen.md#a-refused-request-sent-again) |
 | The still published as a verified PNG | `gen.base.publish_png` | [gen.md](gen.md) |
 | Whether a picture has a transparent background | `gen.chroma.alpha_verdict`, which `classify_raw_alpha` reads a raw by | [gen.md](gen.md#transparent-output--strategy-per-provider) |
-| The prompt pieces of `--direction`, `--facing`, `--handed`, `--body-plan` and their refusals | `gen.still_prompt`, `gen._check_view`, `handedness.parse_all`, `body_plan.parse_all` | [prompt-assembly.md](prompt-assembly.md) |
+| Whether a picture is on the chroma key the cloud named | `frames.cutout.key_recognised`, the chroma engine's own reading of a background | [gen.md](gen.md#transparent-output--strategy-per-provider) |
+| A cloud still's and the base still's chroma background taken out | `gen.chroma.key_transparent`, the matte a local chroma-keyed `--transparent` runs (`cloud.still.key_background` calls it on a temporary copy) | [gen.md](gen.md#transparent-output--strategy-per-provider) |
 | A frame is a PNG | `gen.base.PNG_MAGIC` | — |
 | The folder built beside `--out` | `spec.runio.new_stage` | [run-contract.md](run-contract.md) |
 | The stills folder's files written as a set | `spec.runio.atomic_write_set` | — |

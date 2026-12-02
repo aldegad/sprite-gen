@@ -80,11 +80,11 @@ Use `--provider cloud` only when the user asks for it: they want no local setup 
 Steps 2 and 3 spend credits. Run each first with `--dry-run` in place of `--yes`, tell the user the price it prints, and run it with `--yes` once they agree.
 
 1. Check the sign-in once: `sprite-gen whoami --json`. Signed out (exit 1, `"signed_in": false`), have the user run `sprite-gen login` (or `sprite-gen login --coupon <CODE>`); it opens their browser.
-2. Base character still: `sprite-gen gen --provider cloud --character <slug> --prompt "..." --transparent --out <path> --yes --json`. Keep `<path>.cloud.json` beside the picture: step 3 names the still by that receipt.
-3. Motion, every clip on MAGI-2 (`--model magi_2`, the default and the one model; `--duration 4` by default):
-   - State: `sprite-gen anim --provider cloud --character <slug> --state <Idle|Run|Attack1|Roll> --still <path> --model magi_2 --duration 4 --yes --json`
-   - Bridge: `sprite-gen anim --provider cloud --character <slug> --bridge <Turn|IdleToRun> --from <State:anchor> --to <State:anchor> --model magi_2 --duration 4 --yes --json` (`--from Idle:first --to Idle:mirror:first` is a turn)
-   - Several at one price: `sprite-gen anim --provider cloud --character <slug> --spec <plan.json> --yes --json`
+2. Base character still: `sprite-gen gen --provider cloud --character <slug> --prompt "..." --transparent --out <path> --yes --json` (add `--chroma-key magenta` for a green character, `--direction <view>` for another view than `side`). The cloud draws it on a chroma background and `--transparent` keys it on this machine. The character's first still is its standing still; keep `<path>.cloud.json` beside the picture, which names it for `--still`.
+3. Motion, every clip on MAGI-2 (`--model magi_2`, the default and the one model; `--duration 4` by default, up to 30), each with the motion in words (`--prompt`, required):
+   - State: `sprite-gen anim --provider cloud --character <slug> --state <Idle|Run|Attack1|Roll> --prompt "<motion>" --model magi_2 --duration 4 --yes --json` (from the standing still; `--still <path>` for another cloud still)
+   - Bridge, once both its states have frames: `sprite-gen anim --provider cloud --character <slug> --bridge <Turn|IdleToRun> --from <State:anchor> --to <State:anchor> --prompt "<motion>" --model magi_2 --duration 4 --yes --json` (`--from Idle:first --to Idle:mirror:first` is a turn)
+   - Several at one price: `sprite-gen anim --provider cloud --character <slug> --spec <plan.json> --yes --json` (a `prompt` on every clip)
 4. Open the Web 2D Animator Board for the user's review and approval: `sprite-gen open --character <slug>`. **Stop and wait for the user to exclude bad frames, check the foot baseline and the effect timing, and confirm on the board.**
 5. Pull the approved frames into the game project: `sprite-gen pull --character <slug> --out <unity-anim-dir> --sprites-out <unity-sprites-dir> --only-approved --with-normals --json`. It keeps Unity's own files in the folder (`.meta`, the clips it built) and draws the normal maps on this machine.
 
