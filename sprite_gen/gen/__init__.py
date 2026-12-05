@@ -393,9 +393,15 @@ def run_on_default(verb: str, provider: str | None, call: Callable[[str, str, di
     The one place a call that names no provider is resolved (`gen`, `logo`). A default codex that is not signed in
     is the user's choice before anything runs (`resolve_default_provider`); one whose `codex exec` says its usage is
     used up (`codex_provider.CodexUsageLimit`) is the same choice where it is found, and `call` runs again on the
-    chosen provider. A named provider runs as named: its usage limit is its failure."""
+    chosen provider. A named provider runs as named: no choice is read for it, and a named codex whose usage is used
+    up wherever it may run (`codex_accounts`) ends with the question."""
     if provider is not None:
-        return call(provider, "explicit", None), "explicit", None
+        try:
+            return call(provider, "explicit", None), "explicit", None
+        except codex_provider.CodexUsageLimit as exc:
+            if provider != PROVIDER_CODEX:
+                raise
+            raise ask_codex_unavailable(codex_unavailable_question("usage-limit", exc.said)) from exc
     provider, switch = resolve_default_provider()
     if switch:
         _announce_switch(verb, switch)
