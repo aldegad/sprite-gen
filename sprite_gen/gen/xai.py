@@ -245,17 +245,22 @@ def error_body(refused: urllib.error.HTTPError, timeout: float = HTTP_TIMEOUT_SE
         return refusal.RawBody(raw)
 
 
-def http_json(method: str, url: str, token: str, body: dict | None = None, *, timeout: float = HTTP_TIMEOUT_SECONDS,
+def http_json(method: str, url: str, token: str | None, body: dict | None = None, *, timeout: float = HTTP_TIMEOUT_SECONDS,
               deadline: float | None = None, scheme: str = "Bearer",
-              headers: dict[str, str] | None = None) -> tuple[int, Any]:
+              headers: dict[str, str] | None = None, auth_on_redirect: bool = True) -> tuple[int, Any]:
     """One request, its JSON answer read whole. `timeout` bounds each wait on the connection. A `deadline`
     (a `time.monotonic()` instant) cuts the waits for the answer to what is left of it when the request
     goes and the reads of its body to what is left at each (read_whole): an answer that stalls or comes
     too slowly is no answer when it comes (TransportError, `timed out`). The token goes as `Authorization:
-    <scheme> <token>` (xAI's `Bearer`, Higgsfield's `Key`), with any `headers` beside it."""
+    <scheme> <token>` (xAI's `Bearer`, Higgsfield's `Key`), with any `headers` beside it; with no token (None: the
+    cloud's public token route, `cloud.session`) no Authorization header is sent. urllib carries a request's
+    headers over a redirect, to whatever host it names; `auth_on_redirect=False` sends the token to the address
+    asked and leaves it off a request the answer redirects to (`cloud.client`, whose token is one origin's)."""
     data = None if body is None else json.dumps(body).encode("utf-8")
     request = urllib.request.Request(url, data=data, method=method)
-    request.add_header("Authorization", f"{scheme} {token}")
+    if token is not None:
+        add = request.add_header if auth_on_redirect else request.add_unredirected_header
+        add("Authorization", f"{scheme} {token}")
     for name, value in (headers or {}).items():
         request.add_header(name, value)
     request.add_header("Accept", "application/json")

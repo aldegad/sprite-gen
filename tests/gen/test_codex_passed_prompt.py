@@ -131,7 +131,7 @@ def codex_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleName
     codex_home.mkdir()
     monkeypatch.setenv("CODEX_HOME", str(codex_home))
     monkeypatch.setattr(codex_provider, "codex_login",
-                        lambda: codex_provider.CodexLogin(codex_provider.AUTH_SOURCE_LOGIN))
+                        lambda *_: codex_provider.CodexLogin(codex_provider.AUTH_SOURCE_LOGIN))
     seen = SimpleNamespace(records=[_image_record()], inputs=[])
 
     def run(cmd, **kwargs):

@@ -74,7 +74,7 @@ def test_codex_asks_the_question_on_its_own_login(monkeypatch, tmp_path) -> None
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(facing_vision.subprocess, "run", run)
-    monkeypatch.setattr(codex_provider, "codex_login", lambda: codex_provider.CodexLogin(codex_provider.AUTH_SOURCE_LOGIN))
+    monkeypatch.setattr(codex_provider, "codex_login", lambda *_: codex_provider.CodexLogin(codex_provider.AUTH_SOURCE_LOGIN))
     text, metadata = codex_provider.CodexProvider().inspect_image(FIXTURES / "left.png", tmp_path, QUESTION)
     assert json.loads(text) == {"lines": ["ION"]} and metadata["auth_source"] == "codex-login"
     assert len(seen) == 1 and seen[0][1]["input"] == QUESTION
@@ -90,7 +90,7 @@ def test_codex_reads_on_the_model_and_effort_it_names_not_the_login_config(monke
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(facing_vision.subprocess, "run", run)
-    monkeypatch.setattr(codex_provider, "codex_login", lambda: codex_provider.CodexLogin(codex_provider.AUTH_SOURCE_LOGIN))
+    monkeypatch.setattr(codex_provider, "codex_login", lambda *_: codex_provider.CodexLogin(codex_provider.AUTH_SOURCE_LOGIN))
     _text, metadata = codex_provider.CodexProvider().inspect_image(FIXTURES / "left.png", tmp_path, QUESTION)
     command = seen[0]
     assert command[command.index("--model") + 1] == facing_vision.CODEX_READ_MODEL
@@ -111,7 +111,7 @@ def test_the_facing_check_still_asks_the_facing_question(monkeypatch, tmp_path) 
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(facing_vision.subprocess, "run", run)
-    monkeypatch.setattr(codex_provider, "codex_login", lambda: codex_provider.CodexLogin(codex_provider.AUTH_SOURCE_LOGIN))
+    monkeypatch.setattr(codex_provider, "codex_login", lambda *_: codex_provider.CodexLogin(codex_provider.AUTH_SOURCE_LOGIN))
     text, metadata = codex_provider.CodexProvider().inspect_facing(FIXTURES / "left.png", tmp_path)
     assert text == "left"
     assert [prompt for _command, prompt in seen] == [facing.INSPECTION_PROMPT]

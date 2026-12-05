@@ -77,7 +77,7 @@ which also lists what this reuses of the engine and what it adds.
 
 | Flag | On Higgsfield |
 |---|---|
-| `--model` | a CLI video job type on the login (`higgsfield model list --video`), a documented endpoint on the key. With none: `seedance_2_0_mini` on the login (2 credits for 4 s at 480p, 2026-12-01; it takes a start frame, an end frame and up to nine references), and on the key `bytedance/seedance-2.0/image-to-video`, or `bytedance/seedance-2.0/reference-to-video` with `--reference` |
+| `--model` | a CLI video job type on the login (`higgsfield model list --video`), a documented endpoint on the key. With none: `seedance_2_0_mini` on the login (2 credits for 4 s at 480p, 2026-12-01; it takes a start frame, an end frame and up to nine references), and on the key `bytedance/seedance-2.0/image-to-video`, or `bytedance/seedance-2.0/reference-to-video` with `--reference`. On the key, `sand/magi-2/image-to-video` is MAGI-2 and `magi_2` names it there |
 | `--image` | the start frame (`start_image` / `image_url`) |
 | `--last-frame` | the end frame (`end_image` / `end_image_url`; Kling's `last_image_url`); on the key, only with `--image` |
 | `--reference` | the model's reference images (`image_references` / `image_urls`) |
@@ -90,6 +90,24 @@ Higgsfield's own check when the job is created, which makes nothing: Seedance Mi
 answers `duration: Input should be greater than or equal to 4` for 3 s and takes 4 to 15.
 Grok Video 1.5 Lite on Higgsfield takes a start frame only, so `--last-frame` and
 `--reference` are refused there.
+
+On the key, MAGI-2 by Sand AI is `sand/magi-2/image-to-video`, and `--model magi_2` names
+it there (`higgsfield.API_JOB_TYPES`) so one command line runs on both the login and
+`SPRITE_GEN_LOGINS=off`; stderr's charge line and the report's `model` record
+`sand/magi-2/image-to-video`, while on the login `magi_2` stays the CLI's own job type.
+The endpoint requires `--image` (`image_url`) and takes optional `--last-frame`
+(`end_image_url`), `--duration` 4 to 30 whole seconds (default 5), `--resolution` `1080p`
+only, `--aspect-ratio` in `16:9`, `4:3`, `1:1`, `3:4`, `9:16` (default `16:9`; the
+endpoint also lists `21:9`, which the flag does not offer), and `--audio` / `--no-audio`
+(`generate_audio`, default `true`, so a silent clip needs `--no-audio`). `--reference`,
+`--last-frame` without `--image`, `--aspect-ratio` `3:2` or `2:3`, and any value outside
+those bounds are refused naming the flag before anything is sent. Parameters were read on
+2026-12-02 from `https://console.higgsfield.ai/models/sand/magi-2/image-to-video`
+(`docs.higgsfield.ai` has no MAGI-2 page). Higgsfield states there (2026-12-02, not
+measured by `sprite-gen`) USD 0.08 per second with generated audio included (USD 0.32 for
+4 s) and one MAGI-2 generation at a time per account across its three modes, with further
+requests queued. `sand/magi-2/text-to-video` and `sand/magi-2/reference-to-video` are not
+in `higgsfield.API_MODELS`.
 
 - `video-extend` and `video-edit` stay Grok's: `--provider higgsfield` is refused naming
   `video --provider higgsfield` for a new clip.

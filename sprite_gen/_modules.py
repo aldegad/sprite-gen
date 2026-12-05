@@ -74,6 +74,10 @@ MODULE_DOMAIN = {
     'serve_compose': 'serve',
     'gif_utils': 'util',
     'resample': 'util',
+    'login': 'cloud',
+    'anim': 'cloud',
+    'board': 'cloud',
+    'pull': 'cloud',
 }
 
 
@@ -93,6 +97,7 @@ DOMAINS: list[tuple[str, str]] = [
     ("scene", "Scene — asset placement, camera, lighting, rendering and inspection"),
     ("qa", "QA — motion/contact measurements, inspect, score, preview, bounded correction loop"),
     ("serve", "Webviews — curation and composition canvases"),
+    ("cloud", "Cloud (opt-in) — sign in, make stills and motion clips on SpriteGen credits, pull approved frames"),
     ("spec", "Spec — read-only assets, request migrations and run I/O"),
     ("util", "Utilities"),
 ]

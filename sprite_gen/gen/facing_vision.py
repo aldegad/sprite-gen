@@ -15,7 +15,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .base import GEN_TIMEOUT_SECONDS, provider_binary, provider_subprocess_env
+from .base import GEN_TIMEOUT_SECONDS, provider_binary
 from .facing import INSPECTION_PROMPT
 
 OPENAI_MODEL = "gpt-4.1-mini"
@@ -58,10 +58,13 @@ def response_text(status: int, reply, *, label: str = FACING_LABEL) -> tuple[str
 def codex_inspect(path: Path, workdir: Path, *, prompt: str = INSPECTION_PROMPT, label: str = FACING_LABEL,
                   model: str | None = None, effort: str | None = None) -> tuple[str, dict]:
     # Isolated cwd and ephemeral session: no project instructions, no stale
-    # output reuse and no persistent vision rollouts. Uses the existing login,
-    # on its config's model and effort unless the call names them.
+    # output reuse and no persistent vision rollouts. Uses the existing login
+    # on the call's Codex home (`codex_accounts.codex_home`), on its config's
+    # model and effort unless the call names them.
+    from .codex_accounts import codex_home
     from .codex_provider import BINARY, announce_codex_billing, codex_login
-    login = codex_login()
+    home = codex_home()
+    login = codex_login(home)
     if login.source is None:
         raise SystemExit(f"{_tag(label)}: {login.reason}")
     announce_codex_billing(login, f" ({label})")
@@ -75,7 +78,7 @@ def codex_inspect(path: Path, workdir: Path, *, prompt: str = INSPECTION_PROMPT,
             command += ["-c", f'model_reasoning_effort="{effort}"']
         command += ["-i", str(path.resolve()), "-o", str(output), "-"]
         completed = subprocess.run(command, input=prompt, capture_output=True,
-                                   text=True, encoding="utf-8", env=provider_subprocess_env(),
+                                   text=True, encoding="utf-8", env=home.child_env(),
                                    timeout=GEN_TIMEOUT_SECONDS)
         if completed.returncode:
             raise SystemExit(f"{_tag(label)}: codex exited {completed.returncode}")

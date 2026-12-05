@@ -233,7 +233,7 @@ def test_codex_vision_reads_new_answer_and_scrubs_identity(monkeypatch, tmp_path
         Path(command[command.index("-o") + 1]).write_text('right')
         return SimpleNamespace(returncode=0)
     monkeypatch.setattr(facing_vision.subprocess, "run", run)
-    monkeypatch.setattr(codex_provider, "codex_login", lambda: codex_provider.CodexLogin(codex_provider.AUTH_SOURCE_LOGIN))
+    monkeypatch.setattr(codex_provider, "codex_login", lambda *_: codex_provider.CodexLogin(codex_provider.AUTH_SOURCE_LOGIN))
     text, metadata = facing_vision.codex_inspect(FIXTURES / "left.png", tmp_path)
     assert text == "right" and metadata["auth_source"] == "codex-login"
     assert len(seen) == 1 and "--ephemeral" in seen[0][0] and "read-only" in seen[0][0]

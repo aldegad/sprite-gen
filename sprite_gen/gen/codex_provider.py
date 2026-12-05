@@ -10,7 +10,8 @@ base64 deterministically. The model-reported path is never trusted.
 
 Decisive flags (each verified in the image-gen skill):
 - `--sandbox workspace-write`  image_gen needs write access, else the tool never registers.
-- `--add-dir <Codex state root>/generated_images`  not in the default writable set; the root is `CODEX_HOME` when set and `~/.codex` otherwise.
+- `--add-dir <Codex state root>/generated_images`  not in the default writable set; the root is the call's Codex home
+  (`codex_accounts.codex_home`: `CODEX_HOME` when set, else an account pool's account, else `~/.codex`).
 - `--skip-git-repo-check`  the sandbox dir is not a git repo.
 - NO `--ephemeral`  the session jsonl must survive on disk so we can extract from it.
 
@@ -18,8 +19,9 @@ How codex is signed in is one question, `codex_login`, asked by every caller: th
 provider resolution, `generate`, the facing check and the guided workflow. Signed in with
 ChatGPT it runs on the subscription; signed in with an API key it bills that key per call,
 said on stderr before the request leaves like every metered route (`announce_api_billing`).
-Whether `codex exec` ended on codex's usage limit is the other, `usage_limit`: a codex that is
-not signed in or whose usage is used up is what a call that names no provider turns into the
+Whether `codex exec` ended on codex's usage limit is the other, `usage_limit`: a call on an account an
+account pool chose runs again once where the pool moves it (`codex_accounts.moved_after_refusal`), and a
+codex that is not signed in or whose usage is used up wherever it may run is what a call turns into the
 user's choice (`gen.run_on_default`).
 """
 
@@ -27,7 +29,6 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import re
 import subprocess
 import sys
@@ -35,6 +36,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import codex_accounts
 from .base import (
     GEN_TIMEOUT_SECONDS,
     LOGINS_OFF,
@@ -158,9 +160,9 @@ def usage_limit(said: list[str]) -> str | None:
 
 
 class CodexUsageLimit(SystemExit):
-    """`codex exec` ended on its usage limit. The failure of a named `--provider codex` as before (same message,
-    exit 1); a call that named no provider turns it into the user's choice (`gen.run_on_default`). `said` is codex's
-    message."""
+    """`codex exec` ended on its usage limit wherever the call may run (`codex_accounts.moved_after_refusal`). A call
+    turns it into the question, or for a call that named no provider into the user's choice (`gen.run_on_default`).
+    `said` is codex's message."""
 
     def __init__(self, message: str, said: str) -> None:
         super().__init__(message)
@@ -173,8 +175,9 @@ class CodexLogin:
     reason: str = ""  # why it is not usable
 
 
-def codex_login() -> CodexLogin:
-    """How `codex` is signed in here, by `codex login status`: exit 0 and "ChatGPT" in what it
+def codex_login(home: codex_accounts.CodexHome | None = None) -> CodexLogin:
+    """How `codex` is signed in on `home` (default: the home the environment names), by `codex login status`: exit 0
+    and "ChatGPT" in what it
     says is the subscription; exit 0 otherwise is signed in with an API key. No CLI, a probe that
     fails or does not answer, and a non-zero exit are not usable, with the reason. What the CLI
     says is never repeated: an API-key login can name its key. With SPRITE_GEN_LOGINS=off codex is
@@ -184,7 +187,8 @@ def codex_login() -> CodexLogin:
     binary = provider_binary(BINARY)
     try:
         completed = subprocess.run([binary, "login", "status"], capture_output=True, text=True, encoding="utf-8",
-                                   errors="replace", env=provider_subprocess_env(),
+                                   errors="replace",
+                                   env=provider_subprocess_env() if home is None else home.child_env(),
                                    timeout=LOGIN_PROBE_TIMEOUT_SECONDS)
     except FileNotFoundError:
         return CodexLogin(None, "codex CLI not found on PATH")
@@ -321,16 +325,6 @@ def _extract_stream_errors(stdout: str) -> list[str]:
         if text and text not in msgs:
             msgs.append(text)
     return msgs
-
-
-def _resolve_codex_home() -> Path:
-    """Return the one state root used by both the Codex child and this adapter."""
-    configured = os.environ.get("CODEX_HOME")
-    if configured is None:
-        return Path.home() / ".codex"
-    if not configured.strip():
-        raise SystemExit("codex-gen: CODEX_HOME is set but empty; refusing to use the default root")
-    return Path(configured).expanduser().resolve()
 
 
 def _rollout_files(sessions_root: Path) -> tuple[Path, ...]:
@@ -674,12 +668,33 @@ class CodexProvider:
         if not logins_on():
             raise SystemExit(f"codex-gen: {LOGINS_OFF}; codex runs on its own login only — "
                              "name --provider openai or grok, which run on an API key")
-        codex_home = _resolve_codex_home()
+        # The home the call runs on (`codex_accounts`); a run codex refused for its usage limit there runs again once
+        # where the account pool moves it, and the account and its moves are in the report.
+        home = codex_accounts.codex_home()
+        while True:
+            started_at = time.time()
+            try:
+                run = self._generate_on(home, request, workdir)
+                break
+            except CodexUsageLimit:
+                moved = codex_accounts.moved_after_refusal(home, started_at)
+                if moved is None:
+                    raise
+                home = moved
+        if home.account is not None:
+            run.extra["account"] = home.account
+        if home.moves:
+            run.extra["account_moves"] = list(home.moves)
+        return run
+
+    def _generate_on(self, home: codex_accounts.CodexHome, request: GenRequest, workdir: Path) -> ProviderRun:
+        """One `codex exec` of `request` on `home`."""
+        codex_home = home.root
         if not codex_home.is_dir():
             raise SystemExit(
                 f"codex-gen: Codex state root does not exist or is not a directory: {codex_home}"
             )
-        login = codex_login()
+        login = codex_login(home)
         if login.source is None:
             raise SystemExit(f"codex-gen: {login.reason}; {LOGIN_HINT}")
         driver = resolve_driver(request.model)
@@ -716,11 +731,9 @@ class CodexProvider:
 
         prompt = _build_prompt(request.prompt, native_alpha=request.native_alpha)
         started = time.monotonic()
-        child_env = provider_subprocess_env()
-        if "CODEX_HOME" in os.environ:
-            child_env["CODEX_HOME"] = str(codex_home)
         # A headless provider must not inherit parent orchestration identity or
-        # lifecycle controls (see base.provider_subprocess_env).
+        # lifecycle controls (see base.provider_subprocess_env); the home names its state root.
+        child_env = home.child_env()
         try:
             completed = subprocess.run(
                 cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", env=child_env,

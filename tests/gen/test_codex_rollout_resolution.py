@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from sprite_gen.gen import codex_provider
+from sprite_gen.gen import codex_accounts, codex_provider
 from sprite_gen.gen.base import GenRequest, verify_png
 
 
@@ -53,7 +53,7 @@ def test_codex_home_set_empty_fails_instead_of_falling_back(monkeypatch) -> None
     monkeypatch.setenv("CODEX_HOME", "   ")
 
     with pytest.raises(SystemExit, match="CODEX_HOME is set but empty"):
-        codex_provider._resolve_codex_home()
+        codex_accounts.codex_home()
 
 
 def test_resolve_rollout_missing_and_duplicate_fail_loud(tmp_path: Path) -> None:
@@ -128,7 +128,7 @@ def test_generate_reads_rollout_from_nondefault_codex_home(tmp_path: Path, monke
         return _Completed()
 
     monkeypatch.setattr(codex_provider.subprocess, "run", _fake_run)
-    monkeypatch.setattr(codex_provider, "codex_login", lambda: codex_provider.CodexLogin(codex_provider.AUTH_SOURCE_LOGIN))
+    monkeypatch.setattr(codex_provider, "codex_login", lambda *_: codex_provider.CodexLogin(codex_provider.AUTH_SOURCE_LOGIN))
     workdir = tmp_path / "work"
     workdir.mkdir()
     raw = workdir / "raw.png"
@@ -167,7 +167,7 @@ def test_generate_reads_rollout_from_default_codex_home(tmp_path: Path, monkeypa
         return _Completed()
 
     monkeypatch.setattr(codex_provider.subprocess, "run", _fake_run)
-    monkeypatch.setattr(codex_provider, "codex_login", lambda: codex_provider.CodexLogin(codex_provider.AUTH_SOURCE_LOGIN))
+    monkeypatch.setattr(codex_provider, "codex_login", lambda *_: codex_provider.CodexLogin(codex_provider.AUTH_SOURCE_LOGIN))
     workdir = tmp_path / "work"
     workdir.mkdir()
     raw = workdir / "raw.png"
