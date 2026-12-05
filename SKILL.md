@@ -62,7 +62,7 @@ $SPRITE_GEN_ROOT/.venv/bin/sprite-gen workflow --kind image
 
 ## When codex cannot run — exit 75
 
-A call that names no provider (`gen`, `logo`, `gen-set`, `video-set`'s mid-step redraw) runs on codex. When codex cannot run here — not signed in, or the codex usage of the account used up — and the user's choice for that is to ask (the default), the command generates nothing, prints one stderr line starting `sprite-gen ask codex-unavailable:` followed by JSON, and ends with **exit 75**. That is a question for the user, not a failure: never answer it yourself, never retry without the answer, never switch provider on your own.
+A call that names no provider (`gen`, `logo`, `gen-set`, `video-set`'s mid-step redraw) runs on codex. When codex cannot run here — not signed in, or the codex usage of the account used up — and the user's choice for that is to ask (the default), the command generates nothing, prints one stderr line starting `sprite-gen ask codex-unavailable:` followed by JSON, and ends with **exit 75**. A named `--provider codex` whose usage is used up asks the same way (it is never switched to another provider). When Kuma Studio's account pool is active, sprite-gen first runs on an account with room and moves once on its own if refused, so exit 75 means every account in the pool is used up. That is a question for the user, not a failure: never answer it yourself, never retry without the answer, never switch provider on your own.
 
 Ask it in these words, with the reason from the line's `cause` (`login`: "로그인이 없어요", `usage-limit`: "사용량을 다 썼어요"):
 

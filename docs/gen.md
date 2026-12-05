@@ -1,6 +1,6 @@
 # `sprite-gen gen` — provider-backed image generation (engine SSoT)
 
-> Owns: `sprite-gen gen` / `gen-set`: providers, default resolution and what a default codex that cannot run turns into, the model a codex generation runs on (its driver) and the model codex reads a picture on, transparency strategy per provider, the billed knobs (`--quality`, `--resolution`), Higgsfield's two routes (its CLI login, then its API key), Antigravity on the `agy` CLI login and the terms it runs under, where every direct provider call goes (`SPRITE_GEN_<PROVIDER>_BASE_URL`) and turning subscription logins off (`SPRITE_GEN_LOGINS`), when a refused provider request is sent again (every direct provider call), row usage · Index: [docs/README.md](README.md)
+> Owns: `sprite-gen gen` / `gen-set`: providers, default resolution and what a default codex that cannot run turns into, the Codex home a codex call runs on (`CODEX_HOME`, an account pool's account, `~/.codex`) and the one move of a call refused for its usage limit, the model a codex generation runs on (its driver) and the model codex reads a picture on, transparency strategy per provider, the billed knobs (`--quality`, `--resolution`), Higgsfield's two routes (its CLI login, then its API key), Antigravity on the `agy` CLI login and the terms it runs under, where every direct provider call goes (`SPRITE_GEN_<PROVIDER>_BASE_URL`) and turning subscription logins off (`SPRITE_GEN_LOGINS`), when a refused provider request is sent again (every direct provider call), row usage · Index: [docs/README.md](README.md)
 
 Generation is a first-class engine module (`sprite_gen/gen/`). One call = a prompt (+ optional reference images) → one **verified** PNG on
 disk, with an optional transparent output whose strategy is decided per provider
@@ -85,19 +85,43 @@ backend), `provider_resolved_from` (`explicit` / `SPRITE_GEN_DEFAULT_PROVIDER` /
 `hard-default` / `fallback-from-codex`), and `provider_fallback` when a default
 codex that could not run was switched to the provider chosen for that.
 
+## Codex accounts from an account pool
+
+When `CODEX_HOME` is unset, `kuma` (the Kuma Studio CLI) is on `PATH`, and `SPRITE_GEN_ACCOUNT_POOL` is not `off`, sprite-gen asks Kuma Studio's account pool which Codex account to use (`sprite_gen/gen/codex_accounts.py`). The pool owns accounts and usage; sprite-gen keeps neither.
+
+| Condition | Codex home used | Refusal moved |
+| --- | --- | --- |
+| `CODEX_HOME` set (non-empty) | `CODEX_HOME` as given | No |
+| `CODEX_HOME` unset, `kuma` on `PATH`, pool enabled | Home from `kuma` (`null` means `~/.codex`) | Once |
+| `CODEX_HOME` unset, no `kuma` or `SPRITE_GEN_ACCOUNT_POOL=off` | `~/.codex` | No |
+
+When `CODEX_HOME` is set, sprite-gen uses it as given and never asks the pool or moves the call. Empty `CODEX_HOME` is refused.
+
+Otherwise, sprite-gen runs `kuma engine-account call-home codex --json` for an account id and home (absolute path, or `null` for `~/.codex`), setting `CODEX_HOME` only for a path. If that account is already spent (100% usage before reset, or a usage-limit refusal since its last reading), the pool moves the call before answering so no `codex exec` call hits a known refusal, logging e.g. `[gen] codex: account default is spent (sevenDay, resets 2026-12-10T07:28:24.000Z); the account pool runs the call on account account-c`.
+
+If `codex exec` still refuses for its usage limit on a pool account, sprite-gen calls `kuma engine-account call-refused codex --account <id> --started-at <epoch ms> --json` once. When moved, stderr prints `[gen] codex: account default hit its usage limit; the account pool runs the call again on account account-b` and the call runs again once; a second refusal is not handed back. If no account has room (`moved: false`), stderr prints `[gen] codex: account X hit its usage limit and the account pool has no other account with room (no-room)` and the call ends via the codex-unavailable path below (`cause: usage-limit`, codex's `reason`, exit 75). A named `--provider codex` also exits 75 and ignores `SPRITE_GEN_CODEX_UNAVAILABLE` and saved defaults.
+
+`SPRITE_GEN_ACCOUNT_POOL` accepts `on` (default when unset or empty) or `off`; other values are refused with a message naming them. If `kuma` fails, times out after 30 s, or returns invalid JSON (missing account, non-absolute home, or another engine), sprite-gen logs `[gen] codex: the account pool did not answer (<why>); the call runs on the default Codex home` and runs unmoved on `~/.codex`.
+
+In `--report` JSON, `extra.account` holds the pool's account id when chosen by the pool, and `extra.account_moves` lists `{"from", "to", "cause"}` entries (`spent` with `window` and `resets_at`, or `usage-limit`). Vision checks (`--facing`) run on the pool's home without moving on refusal.
+
 ## When codex cannot run — ask, or what you chose
 
 A call that names no provider (`gen`, `logo`, `gen-set`, `video-set`'s mid-step
-redraw) runs on codex. When codex **cannot run here** it does not switch on its own. Codex cannot
-run when
+redraw) runs on codex. When codex **cannot run here** it does not switch on its own.
+A call that names `--provider codex` and whose usage is used up wherever it may
+run also asks instead of failing with exit 1; it is never switched to another
+provider, and the saved choice below is not read for it. Codex cannot run when
 
 - **it is not signed in** (`cause: login`): `codex_provider.codex_login` — the CLI is
   not on PATH, `codex login status` fails or does not answer, or exits non-zero.
   Known before anything is generated.
 - **its usage is used up** (`cause: usage-limit`): `codex exec` ends on one of the
   errors codex itself classes as its usage limit, read from what it says
-  (`codex_provider.usage_limit`). Known only after `codex exec` ran, so the
-  same choice applies there: the call runs again on the chosen provider.
+  (`codex_provider.usage_limit`). With an account pool, this applies after the
+  pool's one move, when no account with room is left. Known only after `codex exec`
+  ran, so for a call that names no provider the same choice applies there: the call
+  runs again on the chosen provider.
 
 What happens then is the user's choice, one of three:
 
