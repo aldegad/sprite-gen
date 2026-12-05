@@ -43,7 +43,7 @@ def codex_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespa
     codex_home = tmp_path / "codex-home"
     codex_home.mkdir()
     monkeypatch.setenv("CODEX_HOME", str(codex_home))
-    monkeypatch.setattr(codex_provider, "codex_login", lambda: codex_provider.CodexLogin(codex_provider.AUTH_SOURCE_LOGIN))
+    monkeypatch.setattr(codex_provider, "codex_login", lambda *_: codex_provider.CodexLogin(codex_provider.AUTH_SOURCE_LOGIN))
     seen = SimpleNamespace(calls=[], refuse=False)
 
     def run(cmd, **kwargs):

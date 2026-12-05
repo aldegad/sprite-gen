@@ -277,9 +277,12 @@ def test_logo_resolves_the_same_way(tmp_path, monkeypatch, made):
 
 def test_a_named_provider_runs_as_named_whatever_was_chosen(tmp_path, codex, made, monkeypatch):
     _choose("openai")
-    with pytest.raises(SystemExit) as failed:
+    # A named codex whose usage is used up wherever it may run is asked about, never switched: the choice saved for
+    # a codex that cannot run is not read for it (docs/gen.md "When codex cannot run").
+    with pytest.raises(base.CodexUnavailableAsk) as asked:
         gen.run(provider="codex", prompt="a red apple", out=tmp_path / "out.png")
-    assert not isinstance(failed.value, base.CodexUnavailableAsk) and USAGE_LIMIT_SAID[0] in str(failed.value.code)
+    assert asked.value.code == base.CODEX_UNAVAILABLE_EXIT
+    assert asked.value.question["cause"] == "usage-limit" and asked.value.question["reason"] == USAGE_LIMIT_SAID[0]
     assert made == ["codex"]
     monkeypatch.setattr(gen, "_codex_available", lambda: pytest.fail("a named provider resolves no default"))
     report = tmp_path / "grok.json"

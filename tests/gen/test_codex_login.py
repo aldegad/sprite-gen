@@ -48,7 +48,7 @@ def test_no_cli_and_a_failed_probe_are_not_usable_with_the_reason(monkeypatch):
 
 def test_the_default_resolution_asks_the_same_question(monkeypatch):
     monkeypatch.delenv(gen.DEFAULT_PROVIDER_ENV, raising=False)
-    monkeypatch.setattr(codex_provider, "codex_login", lambda: codex_provider.CodexLogin(None, "codex CLI not found on PATH"))
+    monkeypatch.setattr(codex_provider, "codex_login", lambda *_: codex_provider.CodexLogin(None, "codex CLI not found on PATH"))
     with pytest.raises(CodexUnavailableAsk) as asked:  # nothing chosen for a codex that cannot run: the question
         gen.resolve_default_provider()
     assert asked.value.question["cause"] == "login" and asked.value.question["reason"] == "codex CLI not found on PATH"
@@ -57,7 +57,7 @@ def test_the_default_resolution_asks_the_same_question(monkeypatch):
                                                        "reason": "codex CLI not found on PATH",
                                                        "default_source": "hard-default",
                                                        "chosen_by": gen.CODEX_UNAVAILABLE_ENV})
-    monkeypatch.setattr(codex_provider, "codex_login", lambda: codex_provider.CodexLogin("codex-api-key"))
+    monkeypatch.setattr(codex_provider, "codex_login", lambda *_: codex_provider.CodexLogin("codex-api-key"))
     assert gen.resolve_default_provider() == ("codex", None)
 
 
@@ -69,7 +69,7 @@ def _png() -> str:
 
 def _generate(monkeypatch, tmp_path, login):
     monkeypatch.setenv("CODEX_HOME", str(tmp_path))
-    monkeypatch.setattr(codex_provider, "codex_login", lambda: login)
+    monkeypatch.setattr(codex_provider, "codex_login", lambda *_: login)
     asked = []
 
     def run(cmd, **kw):
@@ -109,7 +109,7 @@ def test_generate_without_a_login_is_refused_before_codex_runs(monkeypatch, tmp_
     (codex_provider.CodexLogin(None, "codex CLI not found on PATH"), {"login": "unavailable", "billing": "subscription"}),
 ])
 def test_the_workflow_reads_the_same_login(monkeypatch, login, expected):
-    monkeypatch.setattr(codex_provider, "codex_login", lambda: login)
+    monkeypatch.setattr(codex_provider, "codex_login", lambda *_: login)
     state = probe_access("codex")
     assert {k: state[k] for k in expected} == expected
 
