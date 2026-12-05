@@ -69,7 +69,20 @@ SPECS = {
         {"name": "resolution", "type": "string", "default": "720p", "required": False,
          "enum": ["480p", "720p", "1080p"]},
         {"name": "start_image", "type": "object|null", "default": None, "required": False}]},
+    # MAGI-2 as the CLI declares it (2026-12-02): a duration with no bounds, as every CLI model's.
+    "magi_2": {"job_type": "magi_2", "type": "video", "rules": [], "params": [
+        {"name": "aspect_ratio", "type": "string", "default": "16:9", "required": False,
+         "enum": ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"]},
+        {"name": "duration", "type": "integer", "default": 5, "required": False},
+        {"name": "end_image", "type": "object|null", "default": None, "required": False},
+        {"name": "generate_audio", "type": "boolean", "default": True, "required": False},
+        {"name": "image_references", "type": "array", "default": None, "required": False},
+        {"name": "prompt", "type": "string", "default": None, "required": True},
+        {"name": "resolution", "type": "string", "default": "1080p", "required": False, "enum": ["1080p"]},
+        {"name": "seed", "type": "integer|null", "default": None, "required": False},
+        {"name": "start_image", "type": "object|null", "default": None, "required": False}]},
 }
+MAGI_2 = "sand/magi-2/image-to-video"  # its REST endpoint, as its page names it
 
 
 def _image_bytes(fmt: str = "PNG", field=(255, 0, 255)) -> bytes:
@@ -548,6 +561,173 @@ def test_a_last_frame_alone_has_no_documented_endpoint_on_the_key(api, tmp_path)
     with pytest.raises(SystemExit, match="--image"):
         video.generate_video(request)
     assert api.sent == []
+
+
+# --- MAGI-2 on the key: `sand/magi-2/image-to-video`, a start frame alone or with a pinned end frame -----------------
+
+
+def _magi(tmp_path: Path, **asked) -> video.VideoRequest:
+    """A MAGI-2 clip asked for with nothing but its start frame; `asked` adds or changes what the test is about."""
+    return video.VideoRequest(**{"image": _still(tmp_path), "prompt": "it waves", "out": tmp_path / "clip.mp4",
+                                 "provider": PROVIDER_HIGGSFIELD, "model": MAGI_2, "duration": None,
+                                 "resolution": None, **asked})
+
+
+def _clip_script(api, uploads: int = 1) -> None:
+    """The answers one clip takes: each frame's upload, the request taken, its poll, the mp4."""
+    _upload_script(api, uploads)
+    api.script += [(200, {"status": "queued", "request_id": "req-m"}),
+                   (200, {"status": "completed", "request_id": "req-m", "video": {"url": CLIP_URL}}),
+                   (200, MP4)]
+
+
+def _posted(api) -> urllib.request.Request:
+    """The generation request: the one POST that is not an upload's."""
+    return next(r for r in api.sent if r.get_method() == "POST" and not r.full_url.endswith("/generate-upload-url"))
+
+
+def test_magi_2_on_the_key_animates_a_start_frame_alone_and_says_what_it_is_priced_on(api, tmp_path, capsys):
+    _clip_script(api)
+    result = video.generate_video(_magi(tmp_path, duration=4, resolution="1080p", aspect_ratio="1:1",
+                                        generate_audio=False))
+    post = _posted(api)
+    assert post.full_url == "https://api.higgsfield.ai/sand/magi-2/image-to-video"
+    assert post.get_header("Authorization") == f"Key {KEY_ID}:{KEY_SECRET}" and post.get_header("Idempotency-key")
+    assert json.loads(post.data) == {"prompt": "it waves", "duration": 4, "resolution": "1080p", "aspect_ratio": "1:1",
+                                     "generate_audio": False, "image_url": "https://cdn.example.test/input/0.png"}
+    err = capsys.readouterr().err
+    assert API_CHARGE_WORDS in err and f"model={MAGI_2}" in err and "duration=4s" in err
+    report = result.to_dict()
+    assert (report["provider"], report["model"], report["mode"]) == ("higgsfield", MAGI_2, video.MODE_IMAGE_TO_VIDEO)
+    assert report["request_id"] == "req-m" and report["auth_source"] == higgsfield.AUTH_SOURCE_API_KEY
+    assert report["extra"] == {"transport": higgsfield.TRANSPORT_API, "params": {
+        "duration": 4, "resolution": "1080p", "aspect_ratio": "1:1", "generate_audio": False}}
+    assert (tmp_path / "clip.mp4").read_bytes() == MP4
+
+
+def test_magi_2_on_the_key_bridges_a_start_frame_to_a_pinned_end_frame(api, tmp_path):
+    """The transition bridge: the end frame goes as `end_image_url`, Seedance's name for it and not Kling's."""
+    first, last = _still(tmp_path, "first.png"), tmp_path / "last.png"
+    Image.new("RGB", (16, 12), (200, 0, 0)).save(last)
+    _clip_script(api, uploads=2)
+    result = video.generate_video(_magi(tmp_path, image=first, last_frame=last, duration=4, generate_audio=False))
+    puts = [r for r in api.sent if r.get_method() == "PUT"]
+    assert [r.data for r in puts] == [first.read_bytes(), last.read_bytes()]  # the start frame is uploaded first
+    assert json.loads(_posted(api).data) == {
+        "prompt": "it waves", "duration": 4, "generate_audio": False,
+        "image_url": "https://cdn.example.test/input/0.png", "end_image_url": "https://cdn.example.test/input/1.png"}
+    report = result.to_dict()
+    assert report["mode"] == video.MODE_FIRST_LAST
+    assert report["inputs"] == {"image": str(first), "last_frame": str(last)}
+
+
+@pytest.mark.parametrize("asked, sent", [(False, {"generate_audio": False}), (True, {"generate_audio": True}),
+                                         (None, {})])
+def test_magi_2_audio_goes_only_when_asked_and_a_silent_clip_is_a_json_false(api, tmp_path, asked, sent):
+    """MAGI-2 makes sound unless told not to (`generate_audio` defaults to true): `--no-audio` has to arrive."""
+    _clip_script(api)
+    video.generate_video(_magi(tmp_path, generate_audio=asked))
+    post = _posted(api)
+    assert json.loads(post.data) == {"prompt": "it waves", "image_url": "https://cdn.example.test/input/0.png", **sent}
+    assert (b'"generate_audio": false' in post.data) == (asked is False)
+
+
+@pytest.mark.parametrize("asked", [{"duration": 4}, {"duration": 30}, *({"aspect_ratio": ratio} for ratio in (
+    "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"))])
+def test_magi_2_takes_its_whole_documented_range(api, tmp_path, asked):
+    _clip_script(api)
+    video.generate_video(_magi(tmp_path, **asked))
+    assert json.loads(_posted(api).data) == {"prompt": "it waves", "image_url": "https://cdn.example.test/input/0.png",
+                                             **asked}
+
+
+@pytest.mark.parametrize("asked, said", [
+    ({"duration": 3}, f"--duration 3 is outside what {MAGI_2} takes (4..30)"),
+    ({"duration": 31}, f"--duration 31 is outside what {MAGI_2} takes (4..30)"),
+    ({"aspect_ratio": "3:2"}, f"--aspect-ratio 3:2 is not a value {MAGI_2} takes (21:9, 16:9, 4:3, 1:1, 3:4, 9:16)"),
+    ({"aspect_ratio": "2:3"}, f"--aspect-ratio 2:3 is not a value {MAGI_2} takes"),
+    ({"resolution": "720p"}, f"--resolution 720p is not a value {MAGI_2} takes (1080p)"),
+    ({"reference_images": "one"}, f"--reference is not taken by {MAGI_2}"),
+    ({"image": None, "last_frame": "one"}, f"{MAGI_2} needs --image"),
+])
+def test_magi_2_refuses_what_its_page_does_not_take_before_anything_is_sent(api, tmp_path, asked, said):
+    if "reference_images" in asked:
+        asked = {"reference_images": [_still(tmp_path, "ref.png")]}
+    if "last_frame" in asked:
+        asked = {**asked, "last_frame": _still(tmp_path, "last.png")}
+    with pytest.raises(SystemExit) as refused:
+        video.generate_video(_magi(tmp_path, **asked))
+    assert said in str(refused.value) and "nothing was bought" in str(refused.value)
+    assert api.sent == []
+
+
+def test_logins_off_runs_the_job_type_magi_2_on_its_rest_endpoint_and_asks_the_binary_nothing(api, tmp_path, capsys):
+    """`api` is SPRITE_GEN_LOGINS=off with a `higgsfield` that fails the test when it is run. The name the CLI gives
+    MAGI-2 is its REST endpoint there, and the charge line and the report say which endpoint ran."""
+    _clip_script(api)
+    result = video.generate_video(_magi(tmp_path, model="magi_2", duration=4, generate_audio=False))
+    assert _posted(api).full_url == f"https://api.higgsfield.ai/{MAGI_2}"
+    assert f"model={MAGI_2}" in capsys.readouterr().err
+    report = result.to_dict()
+    assert report["model"] == MAGI_2 and report["extra"]["transport"] == higgsfield.TRANSPORT_API
+
+
+def test_logins_off_without_a_key_refuses_magi_2_and_reaches_for_no_login(api, tmp_path, monkeypatch):
+    monkeypatch.delenv(higgsfield.KEY_ID_ENV)
+    monkeypatch.delenv(higgsfield.KEY_SECRET_ENV)
+    with pytest.raises(SystemExit, match="no Higgsfield credential") as refused:
+        video.generate_video(_magi(tmp_path, model="magi_2"))
+    assert f"{LOGINS_ENV}=off" in str(refused.value) and api.sent == []
+
+
+def test_the_video_verb_takes_magi_2_with_both_frames_and_no_audio_on_the_key(api, tmp_path, capsys):
+    """The command line a server runs: `video --provider higgsfield --model … --no-audio`, logins off."""
+    first, last = _still(tmp_path, "first.png"), _still(tmp_path, "last.png")
+    _clip_script(api, uploads=2)
+    assert cli.main(["video", "--provider", "higgsfield", "--model", MAGI_2, "--image", str(first), "--last-frame",
+                     str(last), "--prompt", "it waves", "--duration", "4", "--aspect-ratio", "1:1", "--no-audio",
+                     "--out", str(tmp_path / "clip.mp4")]) == 0
+    assert json.loads(_posted(api).data) == {
+        "prompt": "it waves", "duration": 4, "aspect_ratio": "1:1", "generate_audio": False,
+        "image_url": "https://cdn.example.test/input/0.png", "end_image_url": "https://cdn.example.test/input/1.png"}
+    payload = json.loads(capsys.readouterr().out)
+    assert (payload["provider"], payload["model"], payload["generate_audio"]) == ("higgsfield", MAGI_2, False)
+    assert CLIP_URL not in json.dumps(payload) and KEY_SECRET not in json.dumps(payload)
+
+
+def test_magi_2_is_a_clip_model_and_is_named_among_the_documented_endpoints(api, tmp_path):
+    with pytest.raises(SystemExit, match="is a video model, not an image model"):
+        gen.generate_image("higgsfield", "a knight", tmp_path / "out.png", model="magi_2")
+    with pytest.raises(SystemExit, match="documented") as refused:
+        video.generate_video(_magi(tmp_path, model="magi_3"))
+    assert MAGI_2 in str(refused.value) and api.sent == []
+
+
+def test_magi_2_on_the_login_stays_the_clis_job_type_and_sends_no_http(hf, tmp_path, monkeypatch):
+    """The subscription route is as it was: `hf` fails the test on any HTTP request, and a key that is set too
+    changes nothing while a login is here."""
+    monkeypatch.setenv(higgsfield.KEY_ID_ENV, KEY_ID)
+    monkeypatch.setenv(higgsfield.KEY_SECRET_ENV, KEY_SECRET)
+    hf.job = {**hf.job, "result_url": CLIP_URL, "job_type": "magi_2"}
+    hf.body = MP4
+    first, last = _still(tmp_path, "first.png"), _still(tmp_path, "last.png")
+    result = video.generate_video(_magi(tmp_path, model="magi_2", image=first, last_frame=last, duration=4,
+                                        aspect_ratio="1:1", generate_audio=False))
+    created = hf.created()
+    assert created[:3] == ["generate", "create", "magi_2"] and ["model", "get", "magi_2", "--json"] in hf.calls
+    assert {"--duration=4", "--aspect_ratio=1:1", "--generate_audio=false", f"--start-image={first}",
+            f"--end-image={last}"} <= set(created)
+    report = result.to_dict()
+    assert report["model"] == "magi_2" and report["auth_source"] == higgsfield.AUTH_SOURCE_LOGIN
+    assert report["extra"]["transport"] == higgsfield.TRANSPORT_CLI
+
+
+def test_the_rest_endpoint_named_on_the_login_is_asked_of_the_cli_as_it_is(hf, tmp_path):
+    """No name is turned into another on the subscription route: the CLI answers for the name it was given."""
+    with pytest.raises(SystemExit, match="No model with job_type"):
+        video.generate_video(_magi(tmp_path))
+    assert ["model", "get", MAGI_2, "--json"] in hf.calls
+    assert not any(call[:2] == ["generate", "create"] for call in hf.calls)
 
 
 @pytest.mark.parametrize("verb", ["video-extend", "video-edit"])

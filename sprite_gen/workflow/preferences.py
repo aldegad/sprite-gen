@@ -19,12 +19,17 @@ from .catalog import FIELDS, FLOWS, GENERAL_FIELDS, validate_choices, validate_g
 VERSION = 2
 
 
-def settings_path() -> Path:
+def config_dir() -> Path:
+    """Where this user's sprite-gen files are kept: `SPRITE_GEN_CONFIG_DIR`, else `~/.config/sprite-gen`. The saved
+    defaults are here, and the cloud sign-in beside them (`cloud.session`)."""
     configured = os.environ.get("SPRITE_GEN_CONFIG_DIR")
     if configured is not None and not configured.strip():
         raise ValueError("SPRITE_GEN_CONFIG_DIR is empty")
-    root = Path(configured).expanduser() if configured is not None else Path.home() / ".config" / "sprite-gen"
-    return root / "preferences.json"
+    return Path(configured).expanduser() if configured is not None else Path.home() / ".config" / "sprite-gen"
+
+
+def settings_path() -> Path:
+    return config_dir() / "preferences.json"
 
 
 def read_settings() -> dict:

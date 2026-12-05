@@ -89,7 +89,14 @@ def test_every_flag_a_verbs_help_prints_is_listed(monkeypatch) -> None:
 def test_types_defaults_and_flags_are_written_as_json() -> None:
     gen = {arg["name"]: arg for arg in _document()["verbs"]["gen"]["args"]}
     assert gen["--out"]["type"] == "path" and gen["--out"]["required"] is True
-    assert gen["--provider"]["choices"] == ["codex", "grok", "openai", "higgsfield", "antigravity"]
+    # the local providers, then the opt-in cloud: named by this flag alone, never a default (docs/cloud.md)
+    assert gen["--provider"]["choices"] == ["codex", "grok", "openai", "higgsfield", "antigravity", "cloud"]
+    assert "default" not in gen["--provider"]
+    anim = {arg["name"]: arg for arg in _document()["verbs"]["anim"]["args"]}
+    assert anim["--provider"] == {"name": "--provider", "required": True, "choices": ["cloud"]}
+    assert anim["--model"] == {"name": "--model", "default": "magi_2", "choices": ["magi_2"]}
+    assert anim["--duration"] == {"name": "--duration", "type": "int", "default": 4}
+    assert _document()["verbs"]["anim"]["exclusive"] == [{"one_of": ["--state", "--bridge", "--spec"], "required": True}]
     slicing = {arg["name"]: arg for arg in _document()["verbs"]["slice-sheet"]["args"]}
     assert slicing["--grid"] == {"name": "--grid", "type": "grid", "default": [3, 2]}
     assert slicing["--cell-width"] == {"name": "--cell-width", "type": "int", "default": 512}
@@ -130,19 +137,28 @@ def test_the_providers_of_each_verb_are_known_providers_of_real_verbs() -> None:
     assert set(capabilities.PROVIDER_CALLS) <= set(cli.COMMANDS)
     assert {p for providers in capabilities.PROVIDER_CALLS.values() for p in providers} <= set(address.PROVIDERS)
     assert capabilities.NO_PURCHASE <= set(capabilities.PROVIDER_CALLS)
+    assert set(capabilities.CLOUD_CALLS) <= set(cli.COMMANDS)
+    assert "cloud" not in address.PROVIDERS  # the cloud is no key provider with an address variable
 
 
 def test_what_each_paid_verb_calls() -> None:
     verbs = _document()["verbs"]
     paid = {name: entry["providers"] for name, entry in verbs.items() if entry["paid"]}
     assert paid == {
-        "gen": ["openai", "xai", "higgsfield"], "gen-set": ["openai", "xai", "higgsfield"],
+        "gen": ["openai", "xai", "higgsfield", "cloud"], "gen-set": ["openai", "xai", "higgsfield"],
         "logo": ["openai", "xai", "higgsfield"], "pixel-draw": ["anthropic"], "curation": ["xai"],
         "video": ["xai", "higgsfield"], "video-extend": ["xai"], "video-edit": ["xai"],
-        "video-set": ["xai", "higgsfield"],
+        "video-set": ["xai", "higgsfield"], "anim": ["cloud"],
     }
     assert verbs["video-resume"]["providers"] == ["xai", "higgsfield"] and verbs["video-resume"]["paid"] is False
     assert "providers" not in verbs["video-loop"] and verbs["video-loop"]["paid"] is False
+    # the opt-in cloud's verbs that call it and buy nothing, and the two that call nothing
+    for verb in ("login", "whoami", "pull"):
+        assert verbs[verb]["providers"] == ["cloud"] and verbs[verb]["paid"] is False
+    for verb in ("logout", "open"):
+        assert "providers" not in verbs[verb] and verbs[verb]["paid"] is False
+    assert {verb for verb, entry in verbs.items() if entry["domain"] == "cloud"} == {"login", "logout", "whoami", "anim",
+                                                                                   "open", "pull"}
 
 
 def test_the_provider_section_is_the_address_registry_and_the_key_names() -> None:
@@ -157,6 +173,8 @@ def test_the_provider_section_is_the_address_registry_and_the_key_names() -> Non
                       "key_env": "ANTHROPIC_API_KEY"},
         "higgsfield": {"base_url_env": "SPRITE_GEN_HIGGSFIELD_BASE_URL", "base_url": "https://api.higgsfield.ai",
                        "key_env": "HF_CREDENTIALS", "key_env_pair": ["HF_API_KEY_ID", "HF_API_KEY_SECRET"]},
+        # the opt-in cloud: no key and no address variable, the origin `sprite-gen login` signs in at
+        "cloud": {"base_url": "https://spritegen.kumastudio.app", "login": "sprite-gen login"},
     }
 
 

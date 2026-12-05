@@ -29,6 +29,12 @@ out of a chroma background (`chroma`), as are higgsfield, whatever model it runs
 and antigravity, which saves a JPEG.
 `--transparent` follows the provider's strategy unless `--alpha-mode` overrides it.
 
+`--provider cloud` is none of those providers and none of this layer: it hands the request to the opt-in SpriteGen
+cloud (`sprite_gen.cloud.still`, docs/cloud.md), which draws the still on a chroma background itself on the credits
+of a `sprite-gen login` (`--transparent` keys it here, with `chroma.key_transparent`). It runs only when named. It is
+not in `PROVIDERS`, so it is never a default, never a provider of `gen-set`, `logo` or a reroll, and a run on any
+provider above reads no cloud sign-in and calls no cloud.
+
 CLI:
     sprite-gen gen --provider codex|grok|openai|higgsfield|antigravity --prompt "..." --out DEST.png
         [--ref REF.png ...] [--transparent [--alpha-mode auto|native|chroma]
@@ -36,6 +42,9 @@ CLI:
         [--aspect-ratio 1:1] [--quality low|medium|high|xhigh|max|auto]
         [--resolution 1k|1.5k|2k] [--layout-guide [figure]]
         [--report REPORT.json] [--keep-session]
+    sprite-gen gen --provider cloud --prompt "..." --out DEST.png [--character SLUG] [--ref CLOUD_STILL.png]
+        [--transparent] [--chroma-key green|magenta] [--direction VIEW] [--aspect-ratio 1:1] [--quality ...]
+        [--yes | --dry-run] [--idempotency-key KEY]
 """
 
 from __future__ import annotations
@@ -64,6 +73,7 @@ from . import prompt_parts
 from .base import (
     CODEX_UNAVAILABLE_EXIT,
     PROVIDER_ANTIGRAVITY,
+    PROVIDER_CLOUD,
     PROVIDER_CODEX,
     PROVIDER_GROK,
     PROVIDER_HIGGSFIELD,
@@ -383,9 +393,15 @@ def run_on_default(verb: str, provider: str | None, call: Callable[[str, str, di
     The one place a call that names no provider is resolved (`gen`, `logo`). A default codex that is not signed in
     is the user's choice before anything runs (`resolve_default_provider`); one whose `codex exec` says its usage is
     used up (`codex_provider.CodexUsageLimit`) is the same choice where it is found, and `call` runs again on the
-    chosen provider. A named provider runs as named: its usage limit is its failure."""
+    chosen provider. A named provider runs as named: no choice is read for it, and a named codex whose usage is used
+    up wherever it may run (`codex_accounts`) ends with the question."""
     if provider is not None:
-        return call(provider, "explicit", None), "explicit", None
+        try:
+            return call(provider, "explicit", None), "explicit", None
+        except codex_provider.CodexUsageLimit as exc:
+            if provider != PROVIDER_CODEX:
+                raise
+            raise ask_codex_unavailable(codex_unavailable_question("usage-limit", exc.said)) from exc
     provider, switch = resolve_default_provider()
     if switch:
         _announce_switch(verb, switch)
@@ -700,10 +716,44 @@ def still_prompt(prompt: str, *, view: str | None = None, facing: str | None = N
     return parts
 
 
+class _Unnamed(str):
+    """A flag's default that says the flag was not named: the same word wherever it is used, told apart from that
+    word named (a plain `str`, from the command line or a keyword of `run`) by its type alone."""
+
+
+# `--chroma-key` left out: magenta, as it always was on a local provider. The cloud's own default is green, so it
+# sends the key only when named (`chroma_key_named`).
+CHROMA_KEY_UNNAMED = _Unnamed(MAGENTA)
+
+
+def chroma_key_named(value: object) -> bool:
+    return not isinstance(value, _Unnamed)
+
+
+# The flags `gen` has for `--provider cloud` alone, by their argparse names, each with the value it has when not
+# given. A local provider has nothing to do with one, so it is refused by name before the provider is built.
+CLOUD_ONLY_FLAGS: dict[str, Any] = {"character": None, "yes": False, "dry_run": False, "idempotency_key": None}
+
+
+def _refuse_cloud_flags(args: argparse.Namespace) -> None:
+    given = ["--" + dest.replace("_", "-") for dest, unset in CLOUD_ONLY_FLAGS.items()
+             if getattr(args, dest, unset) != unset]
+    if given:
+        raise SystemExit(f"gen: {', '.join(given)} {'is' if len(given) == 1 else 'are'} for --provider "
+                         f"{PROVIDER_CLOUD} (docs/cloud.md); a local provider has no use for "
+                         f"{'it' if len(given) == 1 else 'them'}")
+
+
 def _run(args: argparse.Namespace) -> int:
     prompt = args.prompt
     if args.prompt_file:
         prompt = Path(args.prompt_file).expanduser().read_text(encoding="utf-8")
+    if args.provider == PROVIDER_CLOUD:
+        # The opt-in cloud, and only when named: imported here so that a run on a local provider loads none of it.
+        from sprite_gen.cloud import still as cloud_still
+
+        return cloud_still.run(args, prompt or "", _build_parser())
+    _refuse_cloud_flags(args)
     result, resolved_from, fallback = run_on_default("gen", args.provider, lambda provider, *_: generate_image(
         provider,
         prompt or "",
@@ -754,7 +804,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--provider",
-        choices=PROVIDERS,
+        choices=(*PROVIDERS, PROVIDER_CLOUD),
         default=None,
         help=(
             f"generation backend; default resolves via {DEFAULT_PROVIDER_ENV} env "
@@ -764,7 +814,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
             "codex and grok run on a subscription login; openai is for servers and SaaS "
             "and is billed per call on OPENAI_API_KEY, so it runs only when chosen; higgsfield runs on "
             "the `higgsfield` CLI login, or without one on HF_API_KEY_ID/HF_API_KEY_SECRET, billed per call; "
-            "antigravity runs on the `agy` CLI login only"
+            "antigravity runs on the `agy` CLI login only. "
+            f"{PROVIDER_CLOUD} is none of these: the opt-in SpriteGen cloud draws the still on the credits of "
+            "`sprite-gen login` (docs/cloud.md), only when named here and never as a default"
         ),
     )
     parser.add_argument("--prompt")
@@ -831,7 +883,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "colours after the matte. off (default) publishes the matte as it is; auto runs it where it "
         "applies (chroma strategy, a subject interior); palette demands it",
     )
-    parser.add_argument("--chroma-key", choices=sorted(chroma_mod.KEYS), default=MAGENTA)
+    parser.add_argument("--chroma-key", choices=sorted(chroma_mod.KEYS), default=CHROMA_KEY_UNNAMED,
+                        help=f"the key background a chroma-keyed --transparent image is drawn on (default {MAGENTA}); "
+                        f"on --provider {PROVIDER_CLOUD} the cloud's own green unless named")
     parser.add_argument("--facing", choices=(*facing_mod.FACINGS, "preserve"), default="preserve", help="with --ref: required direction; preserve (default) leaves prompt and pixels unchanged")
     parser.add_argument("--facing-fix", choices=facing_mod.FIXES, default="none", help="with --ref and --facing: record only (none, default), or opt into mirror / one regen")
     parser.add_argument("--direction", choices=handed_mod.VIEWS, help="draw the still at this sprite view: the engine's view sentence is added to the prompt (side and diagonal views also take --facing right|left)")
@@ -855,6 +909,19 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--keep-session", action="store_true", help="codex: do not delete the rollout jsonl; antigravity: do not remove the agy conversation")
     parser.add_argument("--report", type=Path, help="write the generation report JSON here")
     parser.add_argument("--workdir", type=Path, help="reuse this working dir instead of a temp dir")
+    cloud = parser.add_argument_group(
+        f"--provider {PROVIDER_CLOUD}", "the opt-in SpriteGen cloud (docs/cloud.md). It takes --prompt/--prompt-file, "
+        "--out, --transparent, --aspect-ratio 1:1, --quality, --direction, --chroma-key, --report and one --ref (a "
+        "still the cloud made), and refuses the flags that steer the local pipeline and the prompt pieces its "
+        "request has no field for (--facing, --handed, --body-plan)")
+    cloud.add_argument("--character", metavar="SLUG", help="the cloud character the still belongs to")
+    cloud.add_argument("--yes", action="store_true", help="buy without being asked: the price is still asked and "
+                       "said first. Without it, a run with nobody at the terminal exits 2 having sent nothing")
+    cloud.add_argument("--dry-run", action="store_true", help="ask the price, say it and buy nothing")
+    cloud.add_argument("--idempotency-key", metavar="KEY", help="the key the still is bought under (8 to 128 "
+                       "letters, digits, _ and -); the same key again buys nothing again")
+    parser.add_argument("--json", action="store_true", help="accepted on every provider: the report on stdout is "
+                        "one JSON object already")
 
 
 def run(**kwargs: object) -> int:

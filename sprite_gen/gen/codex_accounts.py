@@ -1,0 +1,183 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The Codex home a codex call runs on (docs/gen.md "Codex accounts from an account pool").
+
+Owns: the `CODEX_HOME` a `codex` child is given, and the one move of a call codex refused for its usage limit.
+
+- `CODEX_HOME` set: the user's choice. Used as it is and never moved; set but empty is refused.
+- Otherwise, with an account pool on PATH (the Kuma Studio CLI, `kuma`) and SPRITE_GEN_ACCOUNT_POOL not `off`, the
+  pool is asked which account a codex call runs on now (`kuma engine-account call-home codex --json`). The pool owns
+  the accounts and their usage: it answers an account and its home, and moves off an account it already reads as
+  spent before it answers. Nothing here keeps a list of accounts or a limit.
+- Otherwise codex's own default, `~/.codex`, as before.
+
+A call that ran on an account the pool answered and that codex refused for its usage limit is handed back to the pool
+once (`kuma engine-account call-refused codex --account … --started-at … --json`): the pool answers another account
+with room, or that there is none. A pool that does not answer, or answers what is not its answer, is said on stderr
+and the call runs on codex's own default home, moved by nothing.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .base import provider_subprocess_env
+
+ENGINE = "codex"
+# Whether the account pool is asked (`on` where unset or empty, `off` never); anything else is refused.
+POOL_ENV = "SPRITE_GEN_ACCOUNT_POOL"
+POOL_BINARY = "kuma"
+POOL_TIMEOUT_SECONDS = 30
+_NOT_ANSWERED = "the account pool did not answer"
+
+
+@dataclass(frozen=True)
+class CodexHome:
+    """Where a codex call runs: `root` the Codex state root, `env` what names it to the child (`{}` for codex's own
+    default), `account` the pool's account when the pool chose it (None: the user's CODEX_HOME, or no pool), and
+    `moves` the account moves this call took, in order, as the report keeps them (`extra.account_moves`)."""
+
+    root: Path
+    env: dict[str, str] = field(default_factory=dict)
+    account: str | None = None
+    moves: tuple[dict[str, Any], ...] = ()
+
+    def child_env(self) -> dict[str, str]:
+        """The env a `codex` child runs with: the provider env (`base.provider_subprocess_env`) and this home."""
+        return {**provider_subprocess_env(), **self.env}
+
+
+def pool_on(env: Mapping[str, str] | None = None) -> bool:
+    """Whether the account pool may be asked (`POOL_ENV`, in `env`, default `os.environ`)."""
+    named = (os.environ if env is None else env).get(POOL_ENV) or "on"
+    if named not in ("on", "off"):
+        raise SystemExit(f"{POOL_ENV}={named!r}: name off (codex runs on CODEX_HOME or ~/.codex, no account pool "
+                         "asked) or on (the default), or leave it unset")
+    return named == "on"
+
+
+def _pool_binary() -> str | None:
+    """The account pool's CLI on PATH, or None when there is none."""
+    return shutil.which(POOL_BINARY)
+
+
+def _default_home() -> CodexHome:
+    return CodexHome(Path.home() / ".codex")
+
+
+def _ask_pool(binary: str, *args: str) -> dict[str, Any] | str:
+    """The pool's JSON object for `kuma engine-account <args> --json`, or why there is none. What the pool says on
+    stderr is repeated only by its last line, which names no secret."""
+    try:
+        completed = subprocess.run([binary, "engine-account", *args, "--json"], capture_output=True, text=True,
+                                   encoding="utf-8", errors="replace", env=provider_subprocess_env(),
+                                   timeout=POOL_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        return f"no answer within {POOL_TIMEOUT_SECONDS}s"
+    except OSError as exc:
+        return f"it could not be run: {type(exc).__name__}"
+    if completed.returncode != 0:
+        said = (completed.stderr or "").strip().splitlines()
+        return f"exit {completed.returncode}" + (f": {said[-1]}" if said else "")
+    try:
+        answer = json.loads(completed.stdout or "")
+    except json.JSONDecodeError:
+        return "its answer is not JSON"
+    return answer if isinstance(answer, dict) else "its answer is not a JSON object"
+
+
+def _home_from(answer: dict[str, Any], moves: tuple[dict[str, Any], ...]) -> CodexHome | str:
+    """The home an answer names (`account`, `home`: an absolute path, or null for codex's own default), or why it is
+    not the pool's answer."""
+    account, home = answer.get("account"), answer.get("home")
+    if not isinstance(account, str) or not account:
+        return "its answer names no account"
+    if home is None:
+        return CodexHome(Path.home() / ".codex", {}, account, moves)
+    if not isinstance(home, str) or not Path(home).is_absolute():
+        return f"its answer names no absolute home for account {account}"
+    return CodexHome(Path(home), {"CODEX_HOME": home}, account, moves)
+
+
+def _spent_move(answer: dict[str, Any]) -> dict[str, Any] | str:
+    """The move a call-home answer made off a spent account, as the report keeps it, or why it is not one."""
+    spent = answer.get("spent")
+    if not isinstance(answer.get("from"), str) or not isinstance(spent, dict):
+        return "its answer moved the call but names no spent account"
+    return {"from": answer["from"], "to": answer.get("account"), "cause": "spent", "window": spent.get("window"),
+            "resets_at": spent.get("resetsAt")}
+
+
+def _say(line: str) -> None:
+    print(f"[gen] codex: {line}", file=sys.stderr, flush=True)
+
+
+def _spent_words(spent: dict[str, Any]) -> str:
+    resets = spent.get("resetsAt")
+    return f"{spent.get('window') or spent.get('source')}{f', resets {resets}' if resets else ''}"
+
+
+def codex_home() -> CodexHome:
+    """The home a codex call runs on (see the module): the user's CODEX_HOME, the account pool's, or `~/.codex`."""
+    configured = os.environ.get("CODEX_HOME")
+    if configured is not None:
+        if not configured.strip():
+            raise SystemExit("codex-gen: CODEX_HOME is set but empty; refusing to use the default root")
+        root = Path(configured).expanduser().resolve()
+        return CodexHome(root, {"CODEX_HOME": str(root)})
+    if not pool_on():
+        return _default_home()
+    binary = _pool_binary()
+    if binary is None:
+        return _default_home()
+    answer = _ask_pool(binary, "call-home", ENGINE)
+    if isinstance(answer, dict) and answer.get("engine") != ENGINE:
+        answer = f"its answer is not for {ENGINE}"
+    moves: tuple[dict[str, Any], ...] = ()
+    if isinstance(answer, dict) and answer.get("moved") is True:
+        move = _spent_move(answer)
+        answer, moves = (move, ()) if isinstance(move, str) else (answer, (move,))
+    home = _home_from(answer, moves) if isinstance(answer, dict) else answer
+    if isinstance(home, str):
+        _say(f"{_NOT_ANSWERED} ({home}); the call runs on the default Codex home")
+        return _default_home()
+    if moves:
+        _say(f"account {moves[0]['from']} is spent ({_spent_words(answer['spent'])}); the account pool runs the call "
+             f"on account {home.account}")
+    elif isinstance(answer.get("spent"), dict):
+        _say(f"account {home.account} is spent ({_spent_words(answer['spent'])}) and the account pool has no other "
+             f"account with room ({answer.get('reason') or 'no reason given'})")
+    return home
+
+
+def moved_after_refusal(home: CodexHome, started_at: float) -> CodexHome | None:
+    """Where a call codex refused for its usage limit on `home` runs again, or None when it is not moved: a home the
+    pool did not choose (the user's CODEX_HOME, codex's own default without a pool), a home it already moved to (a
+    call moves once), a pool with no other account with room, or a pool that does not answer (each said on stderr).
+    `started_at` is when the refused run started (`time.time()`): the pool takes a move made since as the answer."""
+    if home.account is None or any(move["cause"] == "usage-limit" for move in home.moves):
+        return None
+    binary = _pool_binary()
+    answer = _ask_pool(binary, "call-refused", ENGINE, "--account", home.account, "--started-at",
+                       str(int(started_at * 1000))) if binary else "it is no longer on PATH"
+    if isinstance(answer, dict) and answer.get("moved") is False:
+        _say(f"account {home.account} hit its usage limit and the account pool has no other account with room "
+             f"({answer.get('reason') or 'no reason given'})")
+        return None
+    move = {"from": home.account, "to": answer.get("account") if isinstance(answer, dict) else None,
+            "cause": "usage-limit"}
+    moved = _home_from(answer, (*home.moves, move)) if isinstance(answer, dict) and answer.get("moved") is True \
+        else answer if isinstance(answer, str) else "its answer says neither moved nor not"
+    if isinstance(moved, str):
+        _say(f"account {home.account} hit its usage limit and {_NOT_ANSWERED} ({moved}); the call is not moved")
+        return None
+    _say(f"account {home.account} hit its usage limit; the account pool runs the call again on account "
+         f"{moved.account}")
+    return moved
