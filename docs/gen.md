@@ -596,7 +596,7 @@ strategy it can execute, and `--alpha-mode auto` (the default) follows it:
 | Strategy | Who | What happens | Refused when |
 |---|---|---|---|
 | `native` | `codex` (**first choice**), `openai` (`background: transparent`) | On codex the transport prompt asks image_gen for a genuinely transparent background; on openai the request carries `background: transparent` with `output_format: png`, which the API answers with a real alpha channel. Either way the decoded PNG's alpha is **measured**: no alpha band or `alpha_zero_pct: 0.0` refuses to publish, RGB under alpha 0 is scrubbed, partial alpha (1–254) is left as produced and reported as `partial_alpha_pct`. | The model drew a checkerboard / flat background (RGB image) — nothing can recover alpha from that, so the run fails instead of silently keying. |
-| `chroma` | `grok`, `higgsfield` and `antigravity` (only option), `codex` with `--alpha-mode chroma` | Generate on a `#FF00FF` (or `#00FF00`) background — pick the key by subject colour (magenta subjects → green key) — and matte it out. Gradients and texture within that chroma family are supported. | `alpha_zero_pct: 0.0` after keying, or stale RGB under alpha 0; and, before keying, a background painted as a transparency checkerboard (below). |
+| `chroma` | `grok`, `higgsfield` and `antigravity` (only option), `codex` with `--alpha-mode chroma` | Generate on a `#FF00FF` (or `#00FF00`) background — pick the key by subject colour (magenta subjects → green key) — and matte it out. Gradients and texture within that chroma family are supported. | `alpha_zero_pct: 0.0` after keying, nothing of the picture left (99.9 % or more keyed), or stale RGB under alpha 0; and, before keying, a background painted as a transparency checkerboard or in a colour with no chroma (below). |
 
 - **`auto` steps down to `chroma` when `--ref` is attached**, on either native provider. The decision is made before
   the model runs, printed to stderr, and recorded as `alpha.strategy_source:
@@ -635,6 +635,20 @@ strategy it can execute, and `--alpha-mode auto` (the default) follows it:
   behind transparent pixels instead. The matte reads the key off the borders, so it reads
   the checkerboard and keys nearly the whole image away: a sheet keyed that way has
   nothing left to cut. A caller generates again.
+- **A background with no chroma is refused before keying.** Asked for a key background, a
+  model sometimes draws on white (or grey, or black). The matte works on chroma alone, where
+  white, grey and black are one colour, so keyed on that reading it took the figure's whites,
+  greys and outlines with the background and published a fully transparent picture (exit 0).
+  The border reading the matte keys on (`extract.detect_background_key_ycc`) is judged by
+  `extract.achromatic_key`, the matte's own rule ([chroma-alpha](chroma-alpha.md#chromamode-ycbcr--chrominance-plane-matting-opt-in)),
+  and such a background stops the run with `the background is #FDFDFD, a colour with no chroma
+  … not the green key the image was asked for`. The other key, and a shaded or pale key, are
+  keyed as before. A raw whose background is already transparent (`chroma.alpha_verdict`:
+  `real-alpha`) has no painted background to refuse: `--alpha-mode chroma` keys it on the
+  declared key, so its outlines and greys stay.
+- **A keyed picture with nothing left is refused.** 99.9 % or more of it keyed (the measured
+  matte's bar for no subject left, `measured_matte.FULL_BACKGROUND_SHARE`) stops the run with
+  `keying left nothing of the picture`, as `alpha_zero_pct: 0.0` does at the other end.
 - `--alpha-mode chroma` on codex is for prompts that already carry a key background: the native request is **not** added to the prompt
   and the raw is keyed like a grok run.
 - `--alpha-mode native` on a `chroma`-only provider **fails loud before any model

@@ -11,7 +11,9 @@
 No silent success on either path: an output with no measurable transparent area,
 no alpha channel at all, or transparent pixels that retain RGB fails before any
 output is published. A key background painted as a transparency checkerboard
-(`painted_checkerboard`) is refused before it is keyed, with its own reason.
+(`painted_checkerboard`) or in a colour with no chroma (white, grey, black:
+`extract.achromatic_key`) is refused before it is keyed, with its own reason, and so
+is a keyed output with nothing of the picture left (`measured_matte.FULL_BACKGROUND_SHARE`).
 """
 
 from __future__ import annotations
@@ -25,7 +27,9 @@ from PIL import Image
 from sprite_gen._deps import np
 from sprite_gen.frames import extract as extract_mod
 from sprite_gen.frames.cutout import GREEN, KEY_TARGETS, MAGENTA
-from sprite_gen.frames.extract import CHROMA_YCBCR, remove_chroma_background_ycbcr
+from sprite_gen.frames.extract import (CHROMA_YCBCR, achromatic_key, detect_background_key_ycc,
+                                       remove_chroma_background_ycbcr)
+from sprite_gen.frames.measured_matte import FULL_BACKGROUND_SHARE
 from sprite_gen.spec.runio import atomic_save_image
 
 from .base import TRANSPARENCY_NATIVE
@@ -184,6 +188,10 @@ def _and_list(items: list[str]) -> str:
     return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
 
 
+def _hex(colour: tuple[int, int, int]) -> str:
+    return "#" + "".join(f"{channel:02X}" for channel in colour)
+
+
 def write_white_check(image: Image.Image, path: Path) -> None:
     bg = Image.new("RGBA", image.size, (255, 255, 255, 255))
     bg.alpha_composite(image)
@@ -204,8 +212,11 @@ def key_transparent(
     `decontam` is the edge decontamination pass after the matte, reported under
     `decontam`: "off" (the default) publishes the matte as it is, "auto" runs it where
     it applies, "palette" demands it. Raises SystemExit before publishing if no
-    measurable transparent area was made, or if a transparent pixel keeps non-zero RGB, and
-    before keying if the background is a painted transparency checkerboard (`painted_checkerboard`).
+    measurable transparent area was made, if nothing of the picture is left, or if a transparent
+    pixel keeps non-zero RGB, and before keying if the background is a painted transparency
+    checkerboard (`painted_checkerboard`) or reads off the borders as a colour with no chroma
+    (`extract.achromatic_key`): the matte reads its key there, and either would erase the image.
+    A picture whose background is already transparent (`alpha_verdict`) is keyed on the declared key.
     """
     if key not in KEYS:
         raise SystemExit(f"chroma: unknown key {key!r}; expected one of {sorted(KEYS)}")
@@ -218,6 +229,15 @@ def key_transparent(
             f"chroma: the background is a painted transparency checkerboard ({checker['square_px']} px squares "
             f"along the {_and_list(checker['edges'])} edges), not the {key} key the image was asked for; keying it "
             "would erase the image — generate it again"
+        )
+    # The same border reading the matte keys on: a white, grey or black background is no chroma key — keyed on, it
+    # takes every neutral pixel of the figure with it; keyed on the declared key instead, it stays. A background that
+    # is already transparent has no painted colour (the black read there is the RGB under alpha 0): it is not refused.
+    border = detect_background_key_ycc(source, KEYS[key]["target"])
+    if achromatic_key(border) and alpha_verdict(source.getchannel("A"))["verdict"] != RAW_ALPHA_REAL:
+        raise SystemExit(
+            f"chroma: the background is {_hex(border)}, a colour with no chroma (white, grey or black), not the {key} "
+            "key the image was asked for; keying it would erase the image or leave the background — generate it again"
         )
     source_pixels = source.load()
     warnings: list[str] = []
@@ -269,7 +289,14 @@ def key_transparent(
         stats["white_check"] = str(white_check)
     if alpha_zero_pct == 0.0:
         raise SystemExit(
-            f"chroma: generated 0.0% transparent pixels for {key} key; refusing successful transparent output"
+            f"chroma: generated 0.0% transparent pixels for {key} key (the borders read {_hex(border)}); "
+            "refusing successful transparent output"
+        )
+    if total and alpha_zero >= total * FULL_BACKGROUND_SHARE:
+        raise SystemExit(
+            f"chroma: keying left nothing of the picture ({alpha_zero_pct}% transparent, the borders read "
+            f"{_hex(border)}): it is not a picture on the {key} key background it was asked for, or it was drawn "
+            "in the key — generate it again"
         )
     if stale_rgb:
         raise SystemExit(f"chroma: transparent pixels still contain non-zero RGB ({stale_rgb} px) in {out_path}")
