@@ -508,7 +508,7 @@ def test_capabilities_offer_it_for_pictures_and_not_for_clips():
                for verb, flag in (("gen", "--provider"), ("gen-set", "--provider"), ("logo", "--provider"),
                                   ("video", "--provider"), ("video-set", "--video-provider"))}
     assert all("antigravity" in choices[verb]["choices"] for verb in ("gen", "gen-set", "logo"))
-    assert all(choices[verb]["choices"] == ["grok", "higgsfield"] and "type" not in choices[verb]
+    assert all(choices[verb]["choices"] == ["grok", "higgsfield", "gflow"] and "type" not in choices[verb]
                for verb in ("video", "video-set"))
     assert "antigravity" not in capabilities.document()["providers"]  # its binary's own network, no HTTP of ours
 

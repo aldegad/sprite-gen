@@ -90,7 +90,7 @@ def test_types_defaults_and_flags_are_written_as_json() -> None:
     gen = {arg["name"]: arg for arg in _document()["verbs"]["gen"]["args"]}
     assert gen["--out"]["type"] == "path" and gen["--out"]["required"] is True
     # the local providers, then the opt-in cloud: named by this flag alone, never a default (docs/cloud.md)
-    assert gen["--provider"]["choices"] == ["codex", "grok", "openai", "higgsfield", "antigravity", "cloud"]
+    assert gen["--provider"]["choices"] == ["codex", "grok", "openai", "higgsfield", "antigravity", "gflow", "cloud"]
     assert "default" not in gen["--provider"]
     anim = {arg["name"]: arg for arg in _document()["verbs"]["anim"]["args"]}
     assert anim["--provider"] == {"name": "--provider", "required": True, "choices": ["cloud"]}
@@ -109,7 +109,7 @@ def test_types_defaults_and_flags_are_written_as_json() -> None:
     # video-prompt writes for the clip model `video` runs on its default provider, grok; `video`'s own `--model` has
     # no one default, it is its provider's (grok's is filled in when the run is built, a higgsfield model its own).
     assert video_prompt["--model"]["default"] == "grok-imagine-video-1.5" and "default" not in video["--model"]
-    assert video["--provider"] == {"name": "--provider", "default": "grok", "choices": ["grok", "higgsfield"]}
+    assert video["--provider"] == {"name": "--provider", "default": "grok", "choices": ["grok", "higgsfield", "gflow"]}
     assert _document()["verbs"]["video-sway"]["exclusive"] == [{"one_of": ["--loop-dir", "--frames"], "required": True}]
     rife = _document()["verbs"]["rife"]
     assert rife["args"] == [] and list(rife["commands"]) == ["install"]
