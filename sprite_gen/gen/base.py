@@ -34,6 +34,7 @@ PROVIDER_GROK = "grok"
 PROVIDER_OPENAI = "openai"
 PROVIDER_HIGGSFIELD = "higgsfield"
 PROVIDER_ANTIGRAVITY = "antigravity"
+PROVIDER_GFLOW = "gflow"
 # The opt-in SpriteGen cloud (`sprite_gen.cloud`, docs/cloud.md). Not one of `gen.PROVIDERS`: it is no adapter of the
 # local pipeline and never a default. `gen --provider cloud` and `anim --provider cloud` name it, and nothing else does.
 PROVIDER_CLOUD = "cloud"

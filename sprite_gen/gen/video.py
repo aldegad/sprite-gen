@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Video generation through Grok Imagine (xAI `/v1/videos/*`), or Higgsfield with `--provider higgsfield`.
+"""Video generation through Grok Imagine (xAI `/v1/videos/*`), Higgsfield (`--provider higgsfield`), or Google Flow (`--provider gflow`).
 
 One call = one verified mp4 on disk. This is the engine module behind the
 sprite-gen skill's standalone `video`, `video-extend`, `video-edit` and `video-resume`
@@ -70,9 +70,9 @@ from typing import Any, Callable
 
 from sprite_gen.spec.runio import atomic_write_text, refuse_overlap
 from sprite_gen.util.cli_kwargs import namespace_from_kwargs
-from . import address, higgsfield, prompt_parts, refusal, retry
+from . import address, gflow, higgsfield, prompt_parts, refusal, retry
 from . import handedness as handed_mod
-from .base import PROVIDER_ANTIGRAVITY, PROVIDER_GROK, PROVIDER_HIGGSFIELD, announce_api_billing, print_json
+from .base import PROVIDER_ANTIGRAVITY, PROVIDER_GFLOW, PROVIDER_GROK, PROVIDER_HIGGSFIELD, announce_api_billing, print_json
 from .facing import FACINGS, validate as validate_facing
 from sprite_gen.video import facing as facing_mod
 from .xai import (
@@ -85,8 +85,8 @@ from sprite_gen.util.console import utf8_streams
 
 DEFAULT_MODEL = "grok-imagine-video-1.5"
 # Who makes the clip: `--provider`, grok unless named. The report names it by these words.
-VIDEO_PROVIDERS = (PROVIDER_GROK, PROVIDER_HIGGSFIELD)
-REPORT_PROVIDER = {PROVIDER_GROK: "grok-imagine", PROVIDER_HIGGSFIELD: "higgsfield"}
+VIDEO_PROVIDERS = (PROVIDER_GROK, PROVIDER_HIGGSFIELD, PROVIDER_GFLOW)
+REPORT_PROVIDER = {PROVIDER_GROK: "grok-imagine", PROVIDER_HIGGSFIELD: "higgsfield", PROVIDER_GFLOW: "gflow"}
 # An image provider (`gen`) someone may name for a clip, and what it is told.
 ANTIGRAVITY_NO_CLIPS = ("the Antigravity CLI makes and edits pictures only and has no video tool; make the clip with "
                         f"{' or '.join(VIDEO_PROVIDERS)}")
@@ -891,6 +891,8 @@ def generate_video(
     Raises SystemExit on any failure."""
     if request.provider == PROVIDER_HIGGSFIELD:
         return _generate_higgsfield(request, credential=credential, sleep=sleep, poll_timeout=poll_timeout)
+    if request.provider == PROVIDER_GFLOW:
+        return _generate_gflow(request, poll_timeout=poll_timeout)
     _only_grok_from_here("video", request.provider)
     # Late-bound so a test that monkeypatches the module-level transport never
     # reaches the network through a default captured at definition time.
@@ -1130,6 +1132,8 @@ def resume_video(
         )
     if request.provider == PROVIDER_HIGGSFIELD:
         return _resume_higgsfield(request_id, request.out, credential=credential, sleep=sleep, poll_timeout=poll_timeout)
+    if request.provider == PROVIDER_GFLOW:
+        return _resume_gflow(request_id, request.out, poll_timeout=poll_timeout)
     _only_grok_from_here("video-resume", request.provider)
     credential = credential or resolve_credential()
     out = request.out.expanduser().resolve()
@@ -1265,6 +1269,132 @@ def _resume_higgsfield(request_id: str, out: Path, *, credential: Any = None,
     )
 
 
+def _validate_gflow(request: VideoRequest) -> None:
+    """Common pre-checks before `gflow` session or model catalog queries."""
+    validate_facing(request.facing, request.facing_fix)
+    if request.direction not in (None, *handed_mod.VIEWS):
+        raise SystemExit("video: --direction must be side, front, back, front_diagonal or back_diagonal")
+    if request.facing_fix not in facing_mod.FIXES:
+        raise SystemExit("video: --facing-fix must be mirror or none")
+    if request.direction == handed_mod.VIEW_SIDE:
+        raise SystemExit("video: --direction side checks the still's facing on Grok before the clip is bought, and "
+                         "--provider gflow calls no Grok; check the still first (`sprite-gen gen --direction side`, "
+                         "or `video-set`, which checks it on Grok) and drop --direction")
+    if not request.prompt.strip():
+        raise SystemExit("video: empty prompt; pass --prompt or --prompt-file")
+    if request.image is None and request.last_frame is None and not request.reference_images:
+        raise SystemExit("video: nothing to animate — pass --image, --last-frame and/or --reference")
+    for flag, paths in (("--image", [request.image]), ("--last-frame", [request.last_frame]),
+                        ("--reference", request.reference_images)):
+        for path in paths:
+            if path is not None:
+                _require_still(path, flag)
+
+
+def _gflow_unfinished(verb: str, stopped: gflow.JobUnfinished, *, model: Any, out: Path) -> GenerationUnfinished:
+    made = "the clip is made and may be billed" if stopped.made else "it may still finish and be billed"
+    return GenerationUnfinished(
+        f"{verb}: generation {stopped.job_id} {stopped.said}; {made} — "
+        f"{_ask_again(stopped.job_id, out, PROVIDER_GFLOW)}",
+        verb=verb, request_id=stopped.job_id, auth_source=gflow.AUTH_SOURCE_LOGIN, model=model, out=out,
+        polls=stopped.polls, polls_refused=0, polls_unanswered=0, last_http=None, last_status=stopped.status,
+        last_error=stopped.error, elapsed_seconds=stopped.elapsed_seconds, downloads=1 if stopped.made else 0,
+        provider=REPORT_PROVIDER[PROVIDER_GFLOW])
+
+
+def _gflow_clip(verb: str, job: gflow.VideoJob, *, out: Path) -> None:
+    if not _is_mp4(job.data):
+        raise GenerationUnfinished(
+            f"{verb}: generation {job.id} is done, but its download brought {len(job.data)} bytes that are not an mp4 "
+            f"(no ftyp box); the clip is made and may be billed — {_ask_again(job.id, out, PROVIDER_GFLOW)}",
+            verb=verb, request_id=job.id, auth_source=gflow.AUTH_SOURCE_LOGIN, model=job.model, out=out,
+            polls=job.polls, polls_refused=0, polls_unanswered=0, last_http=None, last_status=gflow.DONE,
+            last_error=None, elapsed_seconds=job.elapsed_seconds, downloads=1,
+            last_download={"http": None, "error": "not an mp4 (no ftyp box)", "bytes": len(job.data)},
+            provider=REPORT_PROVIDER[PROVIDER_GFLOW])
+    _publish_clip(job.data, out)
+
+
+def _generate_gflow(request: VideoRequest, *, poll_timeout: float | None = None) -> VideoResult:
+    verb = "video"
+    _validate_gflow(request)
+    out = request.out.expanduser().resolve()
+    image, last_frame = _resolved(request.image), _resolved(request.last_frame)
+    references = [path.expanduser().resolve() for path in request.reference_images]
+    cat = gflow.catalog(who=verb)
+    spec = gflow.model_spec(cat, request.model, gflow.KIND_VIDEO, who=verb)
+    aspect = gflow.resolve_video_aspect(request.aspect_ratio, image, spec.aspects, who=verb)
+    gflow.validate_video_params(
+        spec,
+        duration=request.duration,
+        resolution=request.resolution,
+        generate_audio=request.generate_audio,
+        image=image,
+        last_frame=last_frame,
+        references=references,
+        who=verb,
+    )
+    profile = gflow.verify_login(who=verb)
+    try:
+        job = gflow.run_video(
+            request.prompt,
+            spec=spec,
+            profile=profile,
+            aspect_ratio=aspect,
+            duration=request.duration,
+            resolution=request.resolution,
+            image=image,
+            last_frame=last_frame,
+            references=references,
+            timeout=POLL_TIMEOUT_SECONDS if poll_timeout is None else poll_timeout,
+            who=verb,
+            workdir=out.parent if out.parent.is_dir() else None,
+        )
+    except gflow.JobUnfinished as stopped:
+        raise _gflow_unfinished(verb, stopped, model=spec.alias, out=out) from None
+    _gflow_clip(verb, job, out=out)
+    inputs: dict[str, Any] = {}
+    if image is not None:
+        inputs["image"] = str(image)
+    if last_frame is not None:
+        inputs["last_frame"] = str(last_frame)
+    if references:
+        inputs["reference_images"] = [str(path) for path in references]
+    extra: dict[str, Any] = {"transport": job.transport, "profile": job.profile}
+    if job.route:
+        extra["route"] = job.route
+    return VideoResult(
+        out=out, bytes=len(job.data), model=job.model or spec.alias, request_id=job.id,
+        auth_source=gflow.AUTH_SOURCE_LOGIN, elapsed_seconds=job.elapsed_seconds, polls=job.polls,
+        duration_requested=request.duration, host=None, image=image, prompt=request.prompt,
+        resolution=request.resolution, aspect_ratio=aspect, generate_audio=request.generate_audio,
+        mode=request.mode, inputs=inputs, extra=extra, provider=REPORT_PROVIDER[PROVIDER_GFLOW],
+    )
+
+
+def _resume_gflow(request_id: str, out: Path, *, poll_timeout: float | None = None) -> VideoResult:
+    verb = "video-resume"
+    profile = gflow.verify_login(who=verb)
+    out = out.expanduser().resolve()
+    try:
+        job = gflow.resume_video(
+            request_id,
+            profile=profile,
+            timeout=POLL_TIMEOUT_SECONDS if poll_timeout is None else poll_timeout,
+            who=verb,
+            workdir=out.parent if out.parent.is_dir() else None,
+        )
+    except gflow.JobUnfinished as stopped:
+        raise _gflow_unfinished(verb, stopped, model=None, out=out) from None
+    _gflow_clip(verb, job, out=out)
+    return VideoResult(
+        out=out, bytes=len(job.data), model=job.model or None, request_id=job.id,
+        auth_source=gflow.AUTH_SOURCE_LOGIN, elapsed_seconds=job.elapsed_seconds, polls=job.polls,
+        duration_requested=None, host=None, mode=MODE_RESUME,
+        extra={"transport": job.transport, "profile": job.profile}, provider=REPORT_PROVIDER[PROVIDER_GFLOW],
+    )
+
+
 def _add_prompt_and_report(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--prompt")
     parser.add_argument("--prompt-file", type=Path)
@@ -1284,10 +1414,11 @@ def _add_provider(parser: argparse.ArgumentParser, help: str) -> None:
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
-    _add_provider(parser, f"who makes the clip: grok (default, {DEFAULT_MODEL}) or higgsfield (the `higgsfield` CLI "
+    _add_provider(parser, f"who makes the clip: grok (default, {DEFAULT_MODEL}), higgsfield (the `higgsfield` CLI "
                           f"login, else HF_API_KEY_ID/HF_API_KEY_SECRET billed per call; default model "
-                          f"{higgsfield.DEFAULT_VIDEO_MODEL}). On higgsfield every flag below goes only to a model "
-                          "that takes it, and is refused otherwise")
+                          f"{higgsfield.DEFAULT_VIDEO_MODEL}), or gflow (Google Flow on the `gflow` CLI login; "
+                          f"default model {gflow.DEFAULT_VIDEO_MODEL}). On higgsfield and gflow every flag below goes "
+                          "only to a model that takes it, and is refused otherwise")
     parser.add_argument("--direction", choices=handed_mod.VIEWS, help="sprite view; side opts into facing inspection before video generation")
     parser.add_argument("--facing", choices=FACINGS, default="right", help="with --direction side: required direction (default right)")
     parser.add_argument("--facing-fix", choices=facing_mod.FIXES, default="none", help="with --direction side: record only (none, default), or opt into mirror")
@@ -1314,7 +1445,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     audio.add_argument("--no-audio", dest="generate_audio", action="store_false", help="silent clip")
 
 
-GROK_ONLY = "grok only: sprite-gen extends and edits clips on Grok Imagine; higgsfield is refused"
+GROK_ONLY = "grok only: sprite-gen extends and edits clips on Grok Imagine; higgsfield and gflow are refused"
 
 
 def add_extend_arguments(parser: argparse.ArgumentParser) -> None:
@@ -1335,7 +1466,7 @@ def add_edit_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def add_resume_arguments(parser: argparse.ArgumentParser) -> None:
-    _add_provider(parser, "who took the request: grok (default) or higgsfield, as the unfinished run's line names it")
+    _add_provider(parser, "who took the request: grok (default), higgsfield or gflow, as the unfinished run's line names it")
     parser.add_argument("--request-id", required=True,
                         help="the request_id an unfinished video / video-extend / video-edit / video-resume run named")
     parser.add_argument("--out", required=True, type=Path, help="destination .mp4")

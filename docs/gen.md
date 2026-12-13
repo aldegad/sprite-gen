@@ -23,6 +23,7 @@ running its own CLI from another program
 | `openai` | direct Images `/v1/images/generations` or `/v1/images/edits` | `OPENAI_API_KEY` | **billed per call** — for servers and SaaS | inline base64 decoded and published as a verified PNG | **`native`** — `background: transparent` returns a real alpha channel |
 | `higgsfield` | the official `higgsfield` CLI, or without its login the REST API (`POST /<model>`) | `higgsfield auth login` (preferred) or `HF_API_KEY_ID` + `HF_API_KEY_SECRET` / `HF_CREDENTIALS` | your Higgsfield subscription credits; prepaid API credit, **billed per call**, only on the key route | the finished job's file, downloaded and published as a verified PNG | `chroma` — one answer for every model it runs; generate on a key and matte it out |
 | `antigravity` | the official `agy` CLI's `image-generator` subagent (`generate_image`) | the `agy` login, nothing else | your Antigravity plan's quota | the file the subagent's session record names, inside the call's own conversation folder, published as a verified PNG | `chroma` — it saves a JPEG; generate on a key and matte it out |
+| `gflow` | `gflow-cli` (`gflow image t2i` / `gflow image i2i`) | the `gflow` Google Flow session (`gflow auth login`), nothing else | your Google Flow account credits | the file `gflow --json` reports as `local_path`, decoded and published as a verified PNG | `chroma` — Flow returns RGB/JPEG; generate on a key and matte it out |
 
 The strategy is declared **once**, on the adapter (`Provider.transparency`), and is
 the only place that says what a backend can do. See
@@ -37,7 +38,7 @@ refusals and its report are in [cloud.md](cloud.md#gen---provider-cloud-one-stil
 
 ## Subscription first — `openai` runs only when you chose it
 
-`codex`, `grok`, `antigravity` and `higgsfield` (on its CLI login) run on a subscription the user already pays for. `openai`
+`codex`, `grok`, `antigravity`, `gflow` and `higgsfield` (on its CLI login) run on a subscription the user already pays for. `openai`
 reaches the same family of GPT image models over the REST API with nothing but a
 key — which is what a headless container (a Modal worker, CI, a SaaS backend) can
 have, and where an interactive ChatGPT login cannot exist — and every call is
@@ -58,15 +59,15 @@ If you are one person generating sprites, use `codex` or `grok`. `higgsfield` ru
 the way `grok` does: on its CLI login first and on its key only without one
 ([Higgsfield](#higgsfield--its-cli-login-first-its-api-key-without-one)). It is not the
 hard default and the guided flow does not offer it; `--provider higgsfield` or
-`SPRITE_GEN_DEFAULT_PROVIDER=higgsfield` chooses it. `antigravity` is chosen the same way, and
-runs on its login only ([Antigravity](#antigravity--the-agy-cli-login)).
+`SPRITE_GEN_DEFAULT_PROVIDER=higgsfield` chooses it. `antigravity` and `gflow` are chosen the same way, and
+run on their own CLI logins only ([Antigravity](#antigravity--the-agy-cli-login), [Google Flow](#google-flow--the-gflow-cli-login)).
 
 ## Default provider selection
 
 `--provider` is **optional**. When omitted, the backend is resolved by a fixed
 precedence:
 
-1. **`SPRITE_GEN_DEFAULT_PROVIDER`** env var (`codex`, `grok`, `higgsfield` or `antigravity`) — the user override.
+1. **`SPRITE_GEN_DEFAULT_PROVIDER`** env var (`codex`, `grok`, `higgsfield`, `antigravity` or `gflow`) — the user override.
    An unknown value fails loud.
 2. **`codex`** — the hard default (GPT `image_gen`).
 
@@ -447,6 +448,39 @@ higgsfield.
 Not used: `address`, `retry` and `announce_api_billing`, since sprite-gen sends no HTTP request
 here and no key is billed.
 
+## Google Flow — the `gflow` CLI login
+
+`sprite-gen gen --provider gflow` → `GflowProvider` → `sprite_gen/gen/gflow.py`, which
+`sprite-gen video --provider gflow` and `video-resume --provider gflow` run through too
+([video](video.md#google-flow)). It drives Google Flow through `gflow` (`gflow-cli`), on the
+Google session the binary itself holds (`gflow auth login`). sprite-gen never reads, stores or
+forwards cookies, session tokens or signed `fife_url` download links. `GFLOW_CLI_LLM_API_KEY`
+is dropped from the child environment so no external prompt-rewriting key is billed behind a
+request, and with `SPRITE_GEN_LOGINS=off` the provider is refused without running `gflow`.
+
+**Terms and account safety.** `gflow-cli` is an independent third-party CLI driving a signed-in
+`flow.google.com` session rather than a Google-published API client; review Google's terms for
+Flow / Google Labs and `gflow docs account-safety` before running automated batches on a
+personal account. Because `gflow` shares one browser profile lease per profile, `gen-set` and
+`video-set` serialize `gflow` workers (`concurrency = 1`) and set `GFLOW_CLI_LEASE_WAIT_SECONDS`
+so parallel processes never collide on the profile directory or burst Flow's WAF.
+
+**Catalog and session are checked first.** Before any generation command runs, `gflow models list --json`
+validates `--model`, `--aspect-ratio` and `--ref` counts against Flow's declared catalog at zero
+credits, `gflow auth list --json` resolves the target profile (`GFLOW_CLI_PROFILE` when set, else
+the default profile), and `gflow auth status --profile <name>` verifies the live session cookies
+without opening a browser. `SPRITE_GEN_GFLOW_PROJECT` pins an existing Flow `--project` UUID across
+calls when set.
+
+| Flag | On Google Flow (`gflow`) |
+|---|---|
+| `--model` | any image model or alias in `gflow models list` (default `nano2`, plus `nano-pro`, `nano2-lite`, `nano3`, `image4`); naming a video model is refused before running |
+| `--ref` | up to the model's declared `ref_cap` (`nano2` / `nano-pro`: 10, `nano3`: 14, `nano2-lite` / `image4`: 3), `--layout-guide` included |
+| `--aspect-ratio` | `1:1` `16:9` `9:16` `4:3` `3:4`; when omitted, inferred from the last `--ref` (e.g. `16:9` for a horizontal row layout guide in `gen-set`) or `1:1` on text-to-image |
+| `--quality`, `--resolution` | refused: `gflow image` exposes neither billed knob |
+| `--transparent` | `chroma`: Flow returns JPEG/RGB images without alpha, which `publish_png` re-encodes losslessly to PNG before chroma keying |
+| `--facing` with `--ref` | refused before the run: `gflow` has no vision call. `logo` marks its text check `unverified` |
+
 ## Provider addresses
 
 sprite-gen calls four providers over HTTP itself, with no SDK. Each provider's calls go
@@ -502,6 +536,7 @@ the order as before; any other value stops the call naming the variable.
 | codex (`gen --provider codex`, its vision checks) | `codex login status`, then `codex exec` | not usable: `codex login status` is not run; a default codex [asks, or runs what you chose](#when-codex-cannot-run--ask-or-what-you-chose), naming `SPRITE_GEN_LOGINS=off`; `--provider codex` stops |
 | Higgsfield (`gen` / `video` / `video-resume --provider higgsfield`) | `higgsfield account status` first; `HF_API_KEY_ID` + `HF_API_KEY_SECRET` or `HF_CREDENTIALS` only without a login | the key; `higgsfield` is not run |
 | Antigravity (`gen --provider antigravity`) | `agy models`, then `agy -p` | not usable: `agy` is not run, and the call stops naming `SPRITE_GEN_LOGINS=off` |
+| Google Flow (`gen` / `video` / `video-resume --provider gflow`) | `gflow models list`, `gflow auth list` and `gflow auth status`, then `gflow image` / `video` / `download` | not usable: `gflow` is not run, and the call stops naming `SPRITE_GEN_LOGINS=off` |
 | OpenAI (`gen --provider openai`) | the key; it has no login | the same |
 
 Each key keeps its own rule either way: set but empty is refused naming it, and a
@@ -522,7 +557,7 @@ Anthropic transport of `pixel-draw` (docs/pixel-draw.md), and Higgsfield on its 
 
 ```bash
 sprite-gen gen \
-  [--provider codex|grok|openai|higgsfield|antigravity] # optional; default = SPRITE_GEN_DEFAULT_PROVIDER env → codex; a codex that cannot run asks (exit 75) or runs what you chose for that. openai bills per call; higgsfield on its key does
+  [--provider codex|grok|openai|higgsfield|antigravity|gflow] # optional; default = SPRITE_GEN_DEFAULT_PROVIDER env → codex; a codex that cannot run asks (exit 75) or runs what you chose for that. openai bills per call; higgsfield on its key does
   --prompt "…"            # or --prompt-file PROMPT.txt
   --out DEST.png \
   [--ref REF.png ...]     # repeatable; Grok accepts up to five references, openai up to sixteen, higgsfield what the model declares, antigravity up to three
@@ -576,6 +611,7 @@ capability, declared in its adapter:
 | `openai` | `auto` `low` `medium` `high` `xhigh` `max` | refused — a gpt-image `size` comes from `--aspect-ratio` |
 | `higgsfield` | what the model declares (`gpt_image_2_6`: all six; `xai/grok-imagine-image-2.0` on the key: `low` `medium`) | what the model declares (`gpt_image_2_6`: `1k` `2k`; on the key `1k` `2k`) |
 | `antigravity` | refused — `generate_image` has none | refused |
+| `gflow` | refused — `gflow image` has none | refused |
 
 - **Omitted = the provider's own default.**
 - **A level a provider cannot honour fails before the call.** It is never dropped
@@ -596,7 +632,7 @@ strategy it can execute, and `--alpha-mode auto` (the default) follows it:
 | Strategy | Who | What happens | Refused when |
 |---|---|---|---|
 | `native` | `codex` (**first choice**), `openai` (`background: transparent`) | On codex the transport prompt asks image_gen for a genuinely transparent background; on openai the request carries `background: transparent` with `output_format: png`, which the API answers with a real alpha channel. Either way the decoded PNG's alpha is **measured**: no alpha band or `alpha_zero_pct: 0.0` refuses to publish, RGB under alpha 0 is scrubbed, partial alpha (1–254) is left as produced and reported as `partial_alpha_pct`. | The model drew a checkerboard / flat background (RGB image) — nothing can recover alpha from that, so the run fails instead of silently keying. |
-| `chroma` | `grok`, `higgsfield` and `antigravity` (only option), `codex` with `--alpha-mode chroma` | Generate on a `#FF00FF` (or `#00FF00`) background — pick the key by subject colour (magenta subjects → green key) — and matte it out. Gradients and texture within that chroma family are supported. | `alpha_zero_pct: 0.0` after keying, or stale RGB under alpha 0; and, before keying, a background painted as a transparency checkerboard (below). |
+| `chroma` | `grok`, `higgsfield`, `antigravity` and `gflow` (only option), `codex` with `--alpha-mode chroma` | Generate on a `#FF00FF` (or `#00FF00`) background — pick the key by subject colour (magenta subjects → green key) — and matte it out. Gradients and texture within that chroma family are supported. | `alpha_zero_pct: 0.0` after keying, or stale RGB under alpha 0; and, before keying, a background painted as a transparency checkerboard (below). |
 
 - **`auto` steps down to `chroma` when `--ref` is attached**, on either native provider. The decision is made before
   the model runs, printed to stderr, and recorded as `alpha.strategy_source:

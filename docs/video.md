@@ -1,6 +1,6 @@
-# `sprite-gen video` — image to video with your own Grok or Higgsfield login (engine SSoT)
+# `sprite-gen video` — image to video with your own Grok, Higgsfield or Google Flow login (engine SSoT)
 
-> Owns: `sprite-gen video` / `video-extend` / `video-edit` / `video-resume`: stills and clips to mp4 through Grok Imagine, or Higgsfield with `--provider higgsfield`, with the user's own credential · Index: [docs/README.md](README.md)
+> Owns: `sprite-gen video` / `video-extend` / `video-edit` / `video-resume`: stills and clips to mp4 through Grok Imagine, Higgsfield (`--provider higgsfield`), or Google Flow (`--provider gflow`), with the user's own credential · Index: [docs/README.md](README.md)
 
 `sprite-gen video` animates one still into a short mp4 through **Grok Imagine**
 (xAI `POST /v1/videos/generations`). It is the video counterpart of
@@ -13,8 +13,10 @@ prompt (`video-edit`) and **asks again** for a generation a run left unfinished,
 by its `request_id` (`video-resume`).
 
 `--provider higgsfield` makes `video` and `video-resume` clips on Higgsfield instead
-([Higgsfield](#higgsfield)); everything else on this page is Grok's. `--provider antigravity`
-is refused: Antigravity makes pictures only ([gen](gen.md#antigravity--the-agy-cli-login)).
+([Higgsfield](#higgsfield)), and `--provider gflow` makes and recovers them on Google Flow
+through `gflow-cli` ([Google Flow](#google-flow)); everything else on this page is Grok's.
+`--provider antigravity` is refused: Antigravity makes pictures only
+([gen](gen.md#antigravity--the-agy-cli-login)).
 
 No credential is shipped with this repository. You bring your own, in one of two
 forms, and every run reports which one it used.
@@ -271,6 +273,31 @@ it)`), or `xai: response was not valid JSON` for a whole answer that is not JSON
 - Output is whatever the model returns (typically H.264 mp4 with audio unless
   `--no-audio`). It is read for a picture shown again (above) and published as it
   came; downstream frame extraction is a separate step and not part of this command.
+
+## Google Flow
+
+`sprite-gen video --provider gflow` and `sprite-gen video-resume --provider gflow` (plus
+`sprite-gen video-set --video-provider gflow`) run through `sprite_gen/gen/gflow.py` on the
+signed-in `gflow` CLI session ([gen](gen.md#google-flow--the-gflow-cli-login)).
+
+- **Default model**: `omni-1.2-flash`, which accepts `--image` (`gflow video i2v --initial-frame`),
+  an optional pinned `--last-frame` (`--end-frame`, capped at `--duration 10`), or `--reference`
+  alone up to 7 images (`gflow video r2v --ref`), `--duration` `3..15` seconds, and
+  `--resolution 720p`. Any other model in `gflow models list` (`veo-lite`, `omni-flash`,
+  `veo-fast`, `veo-quality`, `veo-lite-lp`) is checked against its own `durations` and `ref_cap`
+  before submission.
+- **Aspect ratios (`16:9` and `9:16` only)**: Flow's video composer accepts `16:9` or `9:16`
+  only. With `--image` and no `--aspect-ratio`, the ratio is read from the still's pixel
+  dimensions, and a `1:1` square still is refused before submitting anything — frame sprite
+  stills with `sprite-gen video-canvas --shape wide` (or `video-set --video-provider gflow --shape wide`,
+  `--shape tall` for vertical jumps).
+- **Refused flags**: `--audio` / `--no-audio` (Flow exposes no audio toggle on `gflow video`),
+  `--resolution` values outside `720p`, `--direction side` (the side-view facing check runs on
+  Grok), and `video-extend` / `video-edit` (Grok-only).
+- **Unfinished runs and zero-cost recovery**: When `gflow video --json` reports `charged` as
+  `yes` or `maybe` (or `next_action: "reconcile"`) with a Flow `media_id` / `operation_id`,
+  `video` raises `GenerationUnfinished` naming `sprite-gen video-resume --provider gflow --request-id <id> --out …`,
+  which runs `gflow download <id>` to fetch the already-billed MP4 at zero credits.
 
 ## Related
 

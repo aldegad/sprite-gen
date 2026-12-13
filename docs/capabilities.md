@@ -69,12 +69,12 @@ its `--help` and its doc ([docs/README.md](README.md)).
 
 | Verb | Providers | Paid |
 |---|---|---|
-| `gen`, `gen-set`, `logo` | `openai` (`--provider openai`), `xai` (`--provider grok`), `higgsfield` (`--provider higgsfield` on its API key); codex, `agy` (`--provider antigravity`) and the `higgsfield` CLI run on their own logins | yes |
+| `gen`, `gen-set`, `logo` | `openai` (`--provider openai`), `xai` (`--provider grok`), `higgsfield` (`--provider higgsfield` on its API key); codex, `agy` (`--provider antigravity`), `gflow` (`--provider gflow`) and the `higgsfield` CLI run on their own logins | yes |
 | `pixel-draw` | `anthropic` | yes |
 | `curation` | `xai` (the reroll and in-between buttons on grok; codex on its own login) | yes |
-| `video`, `video-set` | `xai`, `higgsfield` (`--provider higgsfield`, `video-set --video-provider higgsfield`) | yes |
+| `video`, `video-set` | `xai`, `higgsfield` (`--provider higgsfield`, `video-set --video-provider higgsfield`); `gflow` (`--provider gflow`, `video-set --video-provider gflow`) runs on its own CLI login | yes |
 | `video-extend`, `video-edit` | `xai` | yes |
-| `video-resume` | `xai`, `higgsfield` (`--provider higgsfield`) | no |
+| `video-resume` | `xai`, `higgsfield` (`--provider higgsfield`); `gflow` (`--provider gflow`) on its own CLI login | no |
 | `gen` | also `cloud`, by `--provider cloud` alone (credits, after the price was asked and confirmed) | yes |
 | `anim` | `cloud` (credits, after the price was asked and confirmed) | yes |
 | `login`, `whoami`, `pull` | `cloud` | no |

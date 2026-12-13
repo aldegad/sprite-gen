@@ -27,7 +27,7 @@ KIND = "sprite-gen-capabilities"
 
 # The providers each verb may call over HTTP (`address.PROVIDERS`); a verb not named calls none. `gen`, `gen-set`
 # and `logo` reach OpenAI by `--provider openai`, xAI by `--provider grok` and Higgsfield's API by `--provider
-# higgsfield` on its key (codex, `agy` and the `higgsfield` CLI run on their own logins, `base.logins_on`); `curation`
+# higgsfield` on its key (codex, `agy`, `gflow` and the `higgsfield` CLI run on their own logins, `base.logins_on`); `curation`
 # reaches xAI by its reroll and in-between buttons (codex or grok); `video` and `video-resume` reach xAI, or
 # Higgsfield by `--provider higgsfield`; `video-set` makes each clip with `video` (`--video-provider`) and checks a
 # side view's facing on Grok. `video-extend` and `video-edit` are Grok's alone.
