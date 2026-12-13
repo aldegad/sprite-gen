@@ -2,8 +2,8 @@
 """Credential readiness is not proof of a paid subscription or remaining quota."""
 from __future__ import annotations
 
-from sprite_gen.gen import antigravity, codex_provider, gemini_provider, higgsfield
-from sprite_gen.gen.base import (PROVIDER_ANTIGRAVITY, PROVIDER_CODEX, PROVIDER_GEMINI, PROVIDER_GROK,
+from sprite_gen.gen import antigravity, codex_provider, gemini_provider, gflow, higgsfield
+from sprite_gen.gen.base import (PROVIDER_ANTIGRAVITY, PROVIDER_CODEX, PROVIDER_GEMINI, PROVIDER_GFLOW, PROVIDER_GROK,
                                  PROVIDER_HIGGSFIELD, PROVIDER_OPENAI)
 from sprite_gen.gen.openai_provider import AUTH_ENV as OPENAI_AUTH_ENV
 from sprite_gen.gen.openai_provider import resolve_credential as resolve_openai_credential
@@ -63,6 +63,12 @@ def probe_access(provider: str) -> dict:
         if credential.source == higgsfield.AUTH_SOURCE_API_KEY:
             return {**result, "login": "ready", "billing": BILLING_API_CREDIT,
                     "reason": f"Higgsfield will use {credential.key_env} and prepaid API credit; confirm this billing choice."}
+        return {**result, "login": "ready"}
+    if provider == PROVIDER_GFLOW:  # reached through a provider order alone: no question offers it
+        try:
+            gflow.verify_login(who=PROVIDER_GFLOW)
+        except SystemExit as exc:
+            return {**result, "login": LOGIN_UNAVAILABLE, "reason": str(exc)}
         return {**result, "login": "ready"}
     if provider != PROVIDER_GROK:
         raise ValueError(f"unknown provider: {provider}")
