@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -35,7 +36,7 @@ from typing import Any, Callable
 
 from sprite_gen import gen as gen_mod
 from sprite_gen.curate import anchor as anchor_mod
-from sprite_gen.gen.base import ask_codex_unavailable, child_asked, codex_unavailable_question, run_logged
+from sprite_gen.gen.base import PROVIDER_GFLOW, ask_codex_unavailable, child_asked, codex_unavailable_question, run_logged
 from sprite_gen.spec import layout
 from sprite_gen.spec.runio import REQUEST_FILENAME, atomic_write_text
 from sprite_gen.util.console import utf8_streams
@@ -228,9 +229,12 @@ def run_set(
         raise SystemExit(f"gen-set: {run_dir} is not a prepared run (no sprite-request.json) — run `sprite-gen prepare` first")
     request = anchor_mod.load_request(run_dir)
     ordered = _row_states(request, states)
+    effective_provider = provider or os.environ.get(gen_mod.DEFAULT_PROVIDER_ENV, "").strip() or None
+    # `gflow` drives one shared Playwright browser profile per profile; serializing rows avoids profile lease contention.
+    workers = 1 if effective_provider == PROVIDER_GFLOW else max(1, concurrency)
     results: list[dict[str, Any]] = []
     for stage in _stages(request, ordered):
-        with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
+        with ThreadPoolExecutor(max_workers=workers) as ex:
             futures = {ex.submit(run_item, run_dir=run_dir, request=request, state=s, provider=provider, model=model, force=force, gen_runner=gen_runner): s for s in stage}
             for fut in as_completed(futures):
                 r = fut.result()

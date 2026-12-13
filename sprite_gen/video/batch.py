@@ -32,7 +32,7 @@ from typing import Any, Callable
 from PIL import Image
 
 from sprite_gen.spec.runio import atomic_write_text
-from sprite_gen.gen.base import (PROVIDER_GROK, CodexUnavailableAsk, ask_codex_unavailable, child_asked,
+from sprite_gen.gen.base import (PROVIDER_GFLOW, PROVIDER_GROK, CodexUnavailableAsk, ask_codex_unavailable, child_asked,
                                  codex_unavailable_question, run_logged)
 from sprite_gen.gen.video import VIDEO_PROVIDERS, clip_provider
 from sprite_gen.gen.chroma import KEY_BACKGROUND_TEXT
@@ -1325,7 +1325,9 @@ def run_set(
                 return prepared[(base, turned)]
         return prepare_side
 
-    with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
+    # `gflow` drives one shared Playwright browser profile per profile; serializing clips avoids profile lease contention.
+    workers = 1 if video_provider == PROVIDER_GFLOW else max(1, concurrency)
+    with ThreadPoolExecutor(max_workers=workers) as ex:
         futures = {ex.submit(run_item, item=i, direction=d, state=s, base=b, root=root, character=character, duration=duration, resolution=resolution, key=key, force=force, gap=gap, video_runner=video_runner, shape=shape, anchor=anchor, spill=spill, facing=f, facing_fix=facing_fix, prepare_side=side_preparer(f), body_height=body_height, fit=fit, decontam=decontam, walk_start=walk_start, redraw_runner=redraw_runner, still_provider=still_provider, handed=handed, body_plan=body_plan, **({"end_frame": end_frames[i]} if end_frames and i in end_frames else {}), **({"play": plays[i]} if i in plays else {}), **({"motion": motions[i]} if i in motions else {}), fill_held="off" if i in aligned_items else fill_held, out_fps=None if i in aligned_items else out_fps, air_retime=air_retime, meters_per_px=meters_per_px): i for i, d, s, f, b in items}
         for fut in as_completed(futures):
             r = fut.result()
@@ -1465,9 +1467,10 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--decontam", choices=frames_mod.DECONTAM_MODES, default=frames_mod.DECONTAM_DEFAULT, help="passed to video-frames: auto (default) re-explains key-tinted edges with the subject's own colours where it applies; palette demands it; off keeps the matte as it is")
     parser.add_argument("--walk-start", choices=WALK_START_MODES, default="redraw", help="redraw (default): a front or back walk films from its base still redrawn mid-step (one image generation, `sprite-gen gen --ref base`, kept as walk-start.png) — from a standing still the clip model walks askew; as-given: film from the base still itself")
     parser.add_argument("--video-provider", type=clip_provider, choices=VIDEO_PROVIDERS, default=PROVIDER_GROK,
-                        help="who makes every clip (sprite-gen video --provider): grok (default) or higgsfield; the side "
-                             "view's facing is checked on Grok either way. Higgsfield's default model takes 4..15 s: "
-                             "give --duration 4 or more")
+                        help="who makes every clip (sprite-gen video --provider): grok (default), higgsfield or gflow; "
+                             "the side view's facing is checked on Grok either way. Higgsfield's default model takes "
+                             "4..15 s: give --duration 4 or more; Flow video takes 16:9 or 9:16 canvases: give "
+                             "--shape wide (or --shape tall for jump)")
     parser.add_argument("--video-model", help="the clip model for every clip (sprite-gen video --model)")
     parser.add_argument("--still-provider", help="image provider for the mid-step redraw (default: sprite-gen gen's own default; "
                         "a codex that cannot run there asks, and the set stops with the question)")
