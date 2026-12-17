@@ -58,8 +58,11 @@ If you are one person generating sprites, use `codex` or `grok`. `higgsfield` ru
 the way `grok` does: on its CLI login first and on its key only without one
 ([Higgsfield](#higgsfield--its-cli-login-first-its-api-key-without-one)). It is not the
 hard default and the guided flow does not offer it; `--provider higgsfield` or
-`SPRITE_GEN_DEFAULT_PROVIDER=higgsfield` chooses it. `antigravity` is chosen the same way, and
-runs on its login only ([Antigravity](#antigravity--the-agy-cli-login)).
+`SPRITE_GEN_DEFAULT_PROVIDER=higgsfield` chooses it. `antigravity` runs on its login only
+([Antigravity](#antigravity--the-agy-cli-login)). It is not the hard default either, but the guided
+flow offers it as the image provider and as an answer to a codex that cannot run, so both can be
+saved (`sprite-gen defaults save --kind image --image-provider antigravity`,
+`--codex-unavailable antigravity`).
 
 ## Default provider selection
 
@@ -123,17 +126,18 @@ provider, and the saved choice below is not read for it. Codex cannot run when
   ran, so for a call that names no provider the same choice applies there: the call
   runs again on the chosen provider.
 
-What happens then is the user's choice, one of three:
+What happens then is the user's choice, one of four:
 
 | Choice | What a call that names no provider does |
 |---|---|
-| `ask` (the default) | Nothing is generated. One stderr line `sprite-gen ask codex-unavailable: {…}` and **exit 75**: the line's JSON holds `cause`, `reason` (the reading's own words), `question`, and `choices` — the flag that runs each answer (`--provider openai`, `--provider grok`; `video-set`: `--still-provider …`), `stop` null. The agent asks the user ([SKILL](../SKILL.md#when-codex-cannot-run--exit-75)). |
+| `ask` (the default) | Nothing is generated. One stderr line `sprite-gen ask codex-unavailable: {…}` and **exit 75**: the line's JSON holds `cause`, `reason` (the reading's own words), `question`, and `choices` — the flag that runs each answer (`--provider openai`, `--provider grok`, `--provider antigravity`; `video-set`: `--still-provider …`), `stop` null. The agent asks the user ([SKILL](../SKILL.md#when-codex-cannot-run--exit-75)). |
 | `grok` | Runs on grok. One stderr line says codex could not run, why, and whose choice grok was; the report keeps `provider_fallback` (`from`, `to`, `cause`, `reason`, `default_source`, `chosen_by`). |
 | `openai` | Runs on the OpenAI API, billed per call: the same switch line and `provider_fallback`, and the charge line every `openai` call prints. |
+| `antigravity` | Runs on the `agy` CLI login: the same switch line and `provider_fallback`. A flag it does not take (`--quality`, `--resolution`, `--facing` with `--ref`, `--alpha-mode native`, a fourth `--ref`, a `--model` that `agy models` does not list) is refused by name, as on `--provider antigravity`. |
 
 The choice is read in this order, only when codex cannot run:
-`SPRITE_GEN_CODEX_UNAVAILABLE` (`ask` / `grok` / `openai`, an unknown value fails
-loud), then the saved one (`sprite-gen defaults save --codex-unavailable …`, in the
+`SPRITE_GEN_CODEX_UNAVAILABLE` (`ask` / `grok` / `openai` / `antigravity`, an unknown
+value fails loud), then the saved one (`sprite-gen defaults save --codex-unavailable …`, in the
 [one settings file](user-workflow.md#one-settings-owner); `chosen_by: saved`), then
 `ask`. The guided flow asks it once and saves it.
 

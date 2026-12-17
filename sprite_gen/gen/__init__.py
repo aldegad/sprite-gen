@@ -119,13 +119,13 @@ EXPLICIT_ONLY_PROVIDERS = (PROVIDER_OPENAI,)
 # What a default codex that cannot run here turns into (수홍 2026-10-16, docs/gen.md "When codex cannot run"):
 # codex is not signed in (`codex_provider.codex_login`), or `codex exec` said its usage is used up
 # (`codex_provider.CodexUsageLimit`). `ask` (the default) ends the call with one question and nothing generated
-# (`base.ask_codex_unavailable`); `grok` and `openai` run that provider, said on stderr and kept in the report
+# (`base.ask_codex_unavailable`); a provider's name runs that provider, said on stderr and kept in the report
 # (`provider_fallback`). The choice is SPRITE_GEN_CODEX_UNAVAILABLE, else the saved one (`sprite-gen defaults`,
 # key CODEX_UNAVAILABLE_SETTING), else `ask`. Until 2.44.0 it went to grok unasked.
 CODEX_UNAVAILABLE_ENV = "SPRITE_GEN_CODEX_UNAVAILABLE"
 CODEX_UNAVAILABLE_SETTING = "codex_unavailable"
 CODEX_UNAVAILABLE_ASK = "ask"
-CODEX_UNAVAILABLE_CHOICES = (CODEX_UNAVAILABLE_ASK, PROVIDER_GROK, PROVIDER_OPENAI)
+CODEX_UNAVAILABLE_CHOICES = (CODEX_UNAVAILABLE_ASK, PROVIDER_GROK, PROVIDER_OPENAI, PROVIDER_ANTIGRAVITY)
 CODEX_UNAVAILABLE_DEFAULT = CODEX_UNAVAILABLE_ASK
 
 # `--layout-guide`: the one-slot form of the guide `prepare` draws for every row

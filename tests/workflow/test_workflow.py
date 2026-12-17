@@ -119,15 +119,18 @@ def _crossed_pairs() -> list[tuple[str, str]]:
     """Each motion method with the base provider it does not use itself, so two swapped fields show.
 
     `guide.py` copies and reads each field on its own and nothing branches on the pair, so the matched
-    pairs (codex × gpt-rows, grok × grok-video) add nothing the crossed ones do not."""
+    pairs (codex × gpt-rows, grok × grok-video) add nothing the crossed ones do not. Antigravity draws a
+    base only, so it is crossed with every motion method."""
     return [(next(p for p in ("codex", "grok") if p != spec["provider"]), method)
-            for method, spec in MOTION_METHODS.items()]
+            for method, spec in MOTION_METHODS.items()] + [("antigravity", method) for method in MOTION_METHODS]
 
 
 @pytest.mark.parametrize("base_provider,method", _crossed_pairs())
 def test_every_sprite_combination_keeps_base_and_motion_distinct(ready_login, base_provider, method):
-    view = guide.guide("sprite", choices={"image_provider": base_provider, "motion_method": method}, confirmed_access=("codex", "grok"))
+    view = guide.guide("sprite", choices={"image_provider": base_provider, "motion_method": method},
+                       confirmed_access=(base_provider, MOTION_METHODS[method]["provider"]))
     assert view["status"] == "ready"
+    assert sorted(ready_login) == sorted({base_provider, MOTION_METHODS[method]["provider"]})
     assert view["pipeline"]["image_provider"] == base_provider
     assert view["pipeline"]["generation_provider"] == MOTION_METHODS[method]["provider"]
     assert view["pipeline"]["steps"] == MOTION_METHODS[method]["steps"]
@@ -208,6 +211,16 @@ def test_real_cli_finish_save_and_reload(tmp_path):
     assert p.returncode == 0 and not data["questions"] and data["curation"] == "skip"
     p, _ = cli("defaults", "save", "--kind", "image", "--image-provider", "codex", "--expected-revision", "missing")
     assert p.returncode != 0 and "changed since" in p.stderr
+
+
+@pytest.mark.parametrize("kind", list(FLOWS))
+def test_the_defaults_cli_saves_antigravity_as_a_profiles_image_provider(kind):
+    def cli(*args):
+        return subprocess.run([sys.executable, "-m", "sprite_gen.cli", "defaults", *args], capture_output=True,
+                              encoding="utf-8")
+    saved = cli("save", "--kind", kind, "--image-provider", "antigravity", "--expected-revision", "missing")
+    assert saved.returncode == 0, saved.stderr
+    assert json.loads(cli("show").stdout)["profiles"] == {kind: {"image_provider": "antigravity"}}
 
 
 def test_catalog_routes_use_real_engine_verbs_and_docs():

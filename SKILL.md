@@ -69,7 +69,8 @@ Ask it in these words, with the reason from the line's `cause` (`login`: "로그
 > 지피티(codex)를 지금 쓸 수 없어요 — {이유}. 어떻게 할까요?
 > 1. OpenAI API 로 만들기 (호출당 과금)
 > 2. 그록으로 만들기
-> 3. 멈추기
+> 3. 안티그래비티로 만들기 (`agy` 로그인)
+> 4. 멈추기
 
 ## Cloud Animator Mode (`--provider cloud`, Optional)
 
@@ -149,7 +150,7 @@ front-facing observations also remain unchanged. Mirroring does not preserve lef
 | Read a delivery for frames that show a figure's picture again and name them against hold lists | `inspect-holds` | [asset-tools](docs/asset-tools.md#frames-shown-again) |
 | Optional scene placement, lighting, camera and render | `scene-render`, `scene-inspect` | [scene](docs/scene.md) |
 | What the engine can do, for an agent or a tool to read once: every verb and argument, the providers each may call and be billed by (one JSON line, a quarter of every `--help`); a sandbox that reaches the providers through a relay: `SPRITE_GEN_<PROVIDER>_BASE_URL` (`OPENAI`, `XAI`, `ANTHROPIC`, `HIGGSFIELD`) moves a provider's calls and the files it hands back, `SPRITE_GEN_LOGINS=off` runs every call on its API key | `capabilities` | [capabilities](docs/capabilities.md), [provider addresses](docs/gen.md#provider-addresses) |
-| Defaults | `defaults show`, `defaults save` (`--codex-unavailable ask\|grok\|openai`: what to do when codex cannot run; `--codex-model` / `--codex-effort`: the model a codex generation runs on, built in `gpt-6.1-terra` at `medium`, `--model` wins for one call), `defaults clear` (`--kind`, or `--setting codex_model`) | [user-workflow](docs/user-workflow.md#one-settings-owner) |
+| Defaults | `defaults show`, `defaults save` (`--codex-unavailable ask\|grok\|openai\|antigravity`: what to do when codex cannot run; `--codex-model` / `--codex-effort`: the model a codex generation runs on, built in `gpt-6.1-terra` at `medium`, `--model` wins for one call), `defaults clear` (`--kind`, or `--setting codex_model`) | [user-workflow](docs/user-workflow.md#one-settings-owner) |
 
 Say a thing once: what an option says, leave out of the prompt. `--direction`, `--facing`, `--handed`, the key background and `video --direction side` each add their own sentence after your text, in one place. Your prompt carries the subject, its design and its pose. Text that says the opposite of an option ("facing left" with `--facing right`, the item on the other wrist) is sent as written with a warning (`extra.prompt_notes`, `video-prompt`'s `warnings`): fix the prompt, do not send it — [prompt-assembly](docs/prompt-assembly.md).
 

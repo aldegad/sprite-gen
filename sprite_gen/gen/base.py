@@ -181,8 +181,9 @@ def codex_unavailable_question(cause: str, reason: str, *, flag: str = "--provid
         "cause": cause,
         "reason": reason,
         "question": f"codex cannot run here ({reason}). Generate with the OpenAI API (billed per call), "
-                    "with Grok, or stop?",
-        "choices": {PROVIDER_OPENAI: f"{flag} {PROVIDER_OPENAI}", PROVIDER_GROK: f"{flag} {PROVIDER_GROK}", "stop": None},
+                    "with Grok, with Antigravity, or stop?",
+        "choices": {**{provider: f"{flag} {provider}" for provider in
+                       (PROVIDER_OPENAI, PROVIDER_GROK, PROVIDER_ANTIGRAVITY)}, "stop": None},
     }
 
 

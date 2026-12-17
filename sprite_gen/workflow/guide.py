@@ -41,7 +41,7 @@ def guide(kind: str, *, stage: str = "start", base_image: Path | None = None, re
         if codex_choice_source == "default":
             questions.append({"field": CODEX_UNAVAILABLE_SETTING, **GENERAL_FIELDS[CODEX_UNAVAILABLE_SETTING],
                               "save": "general"})
-        # Report both candidates while choosing, then only the services actually
+        # Report every candidate while choosing, then only the services actually
         # used. One probe per provider: its images and videos share one credential.
         required = set()
         if IMAGE_PROVIDER in active_fields and selected.get(IMAGE_PROVIDER):

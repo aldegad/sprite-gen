@@ -26,7 +26,7 @@ PROVIDER_LABELS = {
 # that run on a subscription the user already pays for as the image provider.
 # `openai` spends metered API credit per call, so it is never offered there; the
 # one place it is a choice is the answer for a codex that cannot run (below).
-GUIDED_PROVIDERS = (PROVIDER_CODEX, PROVIDER_GROK)
+GUIDED_PROVIDERS = (PROVIDER_CODEX, PROVIDER_GROK, PROVIDER_ANTIGRAVITY)
 _unlabelled = [provider for provider in PROVIDERS if provider not in PROVIDER_LABELS]
 if _unlabelled:
     raise RuntimeError(f"workflow catalog: no label for provider(s) {', '.join(_unlabelled)}")
@@ -39,7 +39,7 @@ SPRITE, IMAGE = "sprite", "image"
 IMAGE_PROVIDER, MOTION_METHOD, CURATION = "image_provider", "motion_method", "curation"
 FIELDS = {
     IMAGE_PROVIDER: {"options": {provider: PROVIDER_LABELS[provider] for provider in GUIDED_PROVIDERS},
-                     "question": "이미지를 지피티로 만들까요, 그록으로 만들까요?"},
+                     "question": "이미지를 지피티, 그록, 안티그래비티 중 무엇으로 만들까요?"},
     MOTION_METHOD: {"options": {k: v["label"] for k, v in MOTION_METHODS.items()},
                     "question": "동작을 그록 영상으로 만들까요, 지피티 이미지 스프라이트로 만들까요?"},
     CURATION: {"options": {"open": "열기", "skip": "열지 않기"},
@@ -53,7 +53,8 @@ FIELDS = {
 GENERAL_FIELDS = {
     CODEX_UNAVAILABLE_SETTING: {
         "options": {CODEX_UNAVAILABLE_ASK: "멈추고 묻기 (기본)", PROVIDER_GROK: "그록으로 만들기",
-                    PROVIDER_OPENAI: "OpenAI API 로 만들기 (호출당 과금)"},
+                    PROVIDER_OPENAI: "OpenAI API 로 만들기 (호출당 과금)",
+                    PROVIDER_ANTIGRAVITY: "안티그래비티로 만들기 (agy CLI 로그인)"},
         "question": "지피티(codex)를 쓸 수 없을 때 — 로그인이 없거나 사용량을 다 썼을 때 — 어떻게 할까요?",
     },
     DRIVER_MODEL_SETTING: {
