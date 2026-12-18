@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
@@ -113,33 +114,40 @@ def run_loop_spill(loop_dir: Path, name: str, out_dir: Path, *, reference: Path,
     order, delay, webp_loop, gif_loop = _shown(files[".webp"], cells)
     new_cells, decision = recolour_cells(cells, reference, key)
 
-    new_strip = strip.copy()
-    for k, cell in enumerate(new_cells):
-        new_strip.paste(cell, (k * w, 0))
-    out_dir.mkdir(parents=True, exist_ok=True)
-    new_strip.save(outputs["out.strip.png"])
-    new_bytes = outputs["out.strip.png"].read_bytes()
-    record = meta.get(loop_mod.CELL_RECORD)
-    if isinstance(record, dict):
-        # The cells are where they were and the same frames: only their colours changed, so the record is the new strip's.
-        meta[loop_mod.CELL_RECORD] = {**record, "strip_sha256": evidence_mod.digest(new_bytes)}
-    meta[SPILL_RECORD] = {"verb": VERB, **{k: v for k, v in decision.items() if k != "reference"},
-                          "from_strip_sha256": evidence_mod.digest(strip_bytes)}
-    atomic_write_text(outputs["out.strip.json"], json.dumps(meta, indent=2) + "\n")
-
-    pick = [new_cells[k] for k in order]
-    on_black = meta.get("kind") == "lifetime"  # `loop.run_loop`'s lifetime cut, laid on black (effect.on_black)
-    gif_pick = [effect.on_black(im) for im in pick] if on_black else pick
-    save_clean_gif(gif_pick, outputs["out.gif"], duration_ms=delay, loop=gif_loop, alpha_threshold=128, opaque=on_black)
-    loop_mod.write_webp(pick, outputs["out.webp"], delay_ms=delay, loop=webp_loop)
-    played_once = webp_loop == 1
-    loop_mod.verify_animation(outputs["out.gif"], expect_frames=loop_mod.shown_runs(gif_pick), check_stale=False,
-                              **({"expected_loop": None} if played_once else {}),
-                              **({"background": "#000000"} if on_black else {}))
-    loop_mod.verify_animation(outputs["out.webp"], expect_frames=loop_mod.shown_runs(pick), check_stale=True,
-                              **({"expected_loop": 1} if played_once else {}))
-
     changed = int(sum(int(np.any(np.asarray(a) != np.asarray(b), axis=-1).sum()) for a, b in zip(cells, new_cells)))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if changed == 0:
+        # Nothing to take off: the loop is published as it was, byte for byte (strip, sidecar, GIF and WebP), not
+        # encoded again, so a cast-off that changed nothing is no change at all.
+        for suffix, source in files.items():
+            shutil.copyfile(source, outputs[f"out{suffix}"])
+        new_bytes = strip_bytes
+    else:
+        new_strip = strip.copy()
+        for k, cell in enumerate(new_cells):
+            new_strip.paste(cell, (k * w, 0))
+        new_strip.save(outputs["out.strip.png"])
+        new_bytes = outputs["out.strip.png"].read_bytes()
+        record = meta.get(loop_mod.CELL_RECORD)
+        if isinstance(record, dict):
+            # The cells are where they were and the same frames: only their colours changed, so the record is the new strip's.
+            meta[loop_mod.CELL_RECORD] = {**record, "strip_sha256": evidence_mod.digest(new_bytes)}
+        meta[SPILL_RECORD] = {"verb": VERB, **{k: v for k, v in decision.items() if k != "reference"},
+                              "from_strip_sha256": evidence_mod.digest(strip_bytes)}
+        atomic_write_text(outputs["out.strip.json"], json.dumps(meta, indent=2) + "\n")
+
+        pick = [new_cells[k] for k in order]
+        on_black = meta.get("kind") == "lifetime"  # `loop.run_loop`'s lifetime cut, laid on black (effect.on_black)
+        gif_pick = [effect.on_black(im) for im in pick] if on_black else pick
+        save_clean_gif(gif_pick, outputs["out.gif"], duration_ms=delay, loop=gif_loop, alpha_threshold=128, opaque=on_black)
+        loop_mod.write_webp(pick, outputs["out.webp"], delay_ms=delay, loop=webp_loop)
+        played_once = webp_loop == 1
+        loop_mod.verify_animation(outputs["out.gif"], expect_frames=loop_mod.shown_runs(gif_pick), check_stale=False,
+                                  **({"expected_loop": None} if played_once else {}),
+                                  **({"background": "#000000"} if on_black else {}))
+        loop_mod.verify_animation(outputs["out.webp"], expect_frames=loop_mod.shown_runs(pick), check_stale=True,
+                                  **({"expected_loop": 1} if played_once else {}))
+
     report = {"kind": KIND, "status": "passed", "loop_dir": str(loop_dir), "name": name, "out_dir": str(out_dir),
               "reference": str(reference), "spill": decision, "cells": n, "changed_px": changed,
               "strip_sha256": {"before": evidence_mod.digest(strip_bytes), "after": evidence_mod.digest(new_bytes)},

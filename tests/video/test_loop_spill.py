@@ -136,6 +136,19 @@ def test_a_loop_with_no_cast_is_left_nearly_as_it_was(tmp_path):
     assert np.percentile(np.concatenate(diffs), 99) <= 8
 
 
+def test_a_loop_the_pass_leaves_as_it_was_is_published_byte_for_byte(cast, tmp_path, monkeypatch):
+    """Nothing to take off (no pixel the pass would change): the strip, its sidecar, the GIF and the WebP are published
+    as they were, byte for byte, and the report says no pixel changed."""
+    scene, delivered, _, _ = cast
+    monkeypatch.setattr(loop_spill, "recolour_cells",
+                        lambda cells, reference, key: ([c.copy() for c in cells], {"mode": "reference", "cast_tint": 0.0}))
+    report = loop_spill.run_loop_spill(delivered, "walk", tmp_path / "out", reference=scene["still"], key="magenta")
+    assert report["changed_px"] == 0
+    assert report["strip_sha256"]["before"] == report["strip_sha256"]["after"]
+    for suffix in (".strip.png", ".strip.json", ".gif", ".webp"):
+        assert (tmp_path / "out" / f"walk{suffix}").read_bytes() == (delivered / f"walk{suffix}").read_bytes(), suffix
+
+
 def test_it_never_writes_over_the_loop_it_reads(cast):
     scene, delivered, _, _ = cast
     with pytest.raises(SystemExit, match="video-loop-spill"):
