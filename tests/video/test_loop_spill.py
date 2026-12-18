@@ -179,6 +179,8 @@ def test_a_key_with_no_spill_pass_is_refused(cast, tmp_path):
     ("sidecar", "is not a strip sidecar"),
     ("sidecar keys", "is not a strip sidecar"),
     ("strip", "is not a picture"),
+    ("still checksum", "is not a picture"),
+    ("webp", "is not a picture"),
 ])
 def test_inputs_it_cannot_read_are_refused_in_its_own_words(cast, tmp_path, broken, words):
     scene, delivered, _, _ = cast
@@ -196,6 +198,14 @@ def test_inputs_it_cannot_read_are_refused_in_its_own_words(cast, tmp_path, brok
         (copy / "walk.strip.json").write_text("not json", encoding="utf-8")
     elif broken == "sidecar keys":
         (copy / "walk.strip.json").write_text("[]", encoding="utf-8")
+    elif broken == "still checksum":
+        # One byte of the first IDAT's data turned: its chunk's CRC no longer holds.
+        data = bytearray(still.read_bytes())
+        at = data.index(b"IDAT") + 4
+        data[at] ^= 0xFF
+        still.write_bytes(bytes(data))
+    elif broken == "webp":
+        (copy / "walk.webp").write_bytes(b"not a picture")
     else:
         (copy / "walk.strip.png").write_bytes(b"not a picture")
     with pytest.raises(SystemExit, match=f"^video-loop-spill: .*{words}"):

@@ -110,7 +110,7 @@ def run_loop_spill(loop_dir: Path, name: str, out_dir: Path, *, reference: Path,
     try:
         with Image.open(reference) as still:
             still.verify()
-    except OSError as err:
+    except (OSError, SyntaxError) as err:  # Pillow's verify() says a broken PNG chunk with SyntaxError
         raise SystemExit(f"{VERB}: the still {reference} is not a picture: {err}") from err
     strip_bytes = files[".strip.png"].read_bytes()
     try:
@@ -121,10 +121,13 @@ def run_loop_spill(loop_dir: Path, name: str, out_dir: Path, *, reference: Path,
     try:
         with Image.open(files[".strip.png"]) as opened:
             strip = opened.convert("RGBA")
-    except OSError as err:
+    except (OSError, SyntaxError) as err:
         raise SystemExit(f"{VERB}: {files['.strip.png'].name} is not a picture: {err}") from err
     cells = [strip.crop((k * w, 0, (k + 1) * w, h)) for k in range(n)]
-    order, delay, webp_loop, gif_loop = _shown(files[".webp"], cells)
+    try:
+        order, delay, webp_loop, gif_loop = _shown(files[".webp"], cells)
+    except (OSError, SyntaxError) as err:
+        raise SystemExit(f"{VERB}: {files['.webp'].name} is not a picture: {err}") from err
     new_cells, decision = recolour_cells(cells, reference, key)
 
     changed = int(sum(int(np.any(np.asarray(a) != np.asarray(b), axis=-1).sum()) for a, b in zip(cells, new_cells)))
