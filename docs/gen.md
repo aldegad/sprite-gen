@@ -261,8 +261,8 @@ a refusal OpenAI documents as a request not taken is sent again, nothing else is
 [subscription first](#subscription-first--openai-runs-only-when-you-chose-it) for why
 nothing routes here on its own.
 
-The default model is `gpt-image-2.5-flare`; `--model` selects another gpt-image
-model.
+The default model is `gpt-image-2.6-flare`, the one OpenAI names for new integrations
+(`gpt-image-2.5-flare` until 2026-12-18); `--model` selects another gpt-image model.
 
 **Size.** `--aspect-ratio` picks one of the fixed sizes in `openai_provider.SIZES`
 (`1:1` is `1024x1024`, `16:9` is `1536x864`, the longest side 1536). `--size

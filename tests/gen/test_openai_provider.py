@@ -606,7 +606,7 @@ def test_keys_and_url_query_strings_are_masked_and_nothing_else(tmp_path, api):
         assert secret not in message
     assert message == (
         "openai-gen: credential OPENAI_API_KEY rejected (HTTP 401) code=invalid_api_key; check the key's value "
-        "and that its project may call gpt-image-2.5-flare: "
+        "and that its project may call gpt-image-2.6-flare: "
         '{"error": {"message": "key sk-[redacted] or xai-[redacted]; '
         f"masked {MASKED_KEY}; sent [redacted]; header Bearer [redacted]; "
         'url https://files.example.invalid/img/out.png?[redacted] then https://example.invalid/docs/errors '

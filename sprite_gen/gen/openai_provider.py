@@ -58,11 +58,14 @@ from .base import (
 AUTH_ENV = "OPENAI_API_KEY"
 AUTH_SOURCE_API_KEY = AUTH_ENV
 
-DEFAULT_MODEL = "gpt-image-2.5-flare"
+# The model OpenAI's image-generation guide names for new integrations ("For new integrations, use GPT-Image-2.6
+# Sunburst or Flare"; its model page is marked Latest, 2026-12-18), at the same price per token as 2.5 Flare, and
+# without 2.5's "resolutions above 2560x1440 are experimental". Until 2026-12-18 this was gpt-image-2.5-flare.
+DEFAULT_MODEL = "gpt-image-2.6-flare"
 # The documented default is `auto` (the model picks the effort). It is sent
 # explicitly so the billed level is always visible in the request and the report.
 DEFAULT_QUALITY = "auto"
-# gpt-image-2.5 accepts the whole shared vocabulary.
+# gpt-image-2.5 and 2.6 accept the whole shared vocabulary.
 SUPPORTED_QUALITIES = QUALITIES
 # "For GPT image models, you can provide up to 16 images." (images/edits `images`)
 MAX_REFS = 16
@@ -326,7 +329,8 @@ def _publish_image(item: dict, path: Path) -> None:
 
 class OpenAIProvider:
     name = PROVIDER_OPENAI
-    # `background: transparent` returns a real alpha channel on gpt-image-2.5.
+    # `background: transparent` returns a real alpha channel on gpt-image-2.5 and 2.6 (Images API reference:
+    # "use a supported model such as GPT Image 2.6 Sunburst or Flare").
     transparency = TRANSPARENCY_NATIVE
 
     def inspect_facing(self, path: Path, workdir: Path) -> tuple[str, dict]:
