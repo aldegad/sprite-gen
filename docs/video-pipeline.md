@@ -399,7 +399,7 @@ The still the clip was made from settles it. `video-frames --spill` takes:
 
 `reference` reads the cast as a shift (`frames.reference_spill`). The still's pale surfaces are pixels inside the subject (past the matte's unmix band, `extract.edge_band`) whose key tint is at most `SPILL_CAST_MAX_FRACTION` (0.35) of the key's own and whose colour, with that tint taken off as `full` takes it (`extract.despill_color`), is one of the still's plain colours (RGB bins 8 wide and the bins beside them, `extract.material_colours`; plain = inside the subject and not key material). The same surfaces are read on eight frames spread over the clip (`SPILL_CLIP_SAMPLES`, keyed as `key_frames` keys them). The cast's tint (`extract.SpillKeep.amount`) is the median of the frames' median tints less the still's median: a pale dress the still owns is on both sides, so its own tint is not read as cast. The pass is `full`'s despill over every key-tinted pixel, each losing at most that tint. The still's key colours at least `SPILL_KEEP_OVER_CAST` (1.5) times the cast, in every shade from 0.8 to 1.2 of them (`SPILL_KEEP_SHADES`; a clip lights a colour a little darker or brighter), are left as they are (`SpillKeep.colours`).
 
-What it does, on the synthetic characters of `tests/video/test_spill_clip_over_still.py` and a review's 43 scenarios (256 px, H.264 CRF 16):
+What it does, on the synthetic characters of `tests/video/test_spill_clip_over_still.py` (256 px, H.264 CRF 16):
 
 - a white shirt and grey trousers under a cast come back plain; a badge or purple hair tinted with them comes back near its own colour;
 - a pastel dress with a white apron under a cast: the apron comes back white, the dress near its own colour, a few levels paler or with a little cast left;
@@ -437,13 +437,13 @@ A loop already cut from frames keyed `small` or `full` still carries the cast, a
 - the sidecar keeps every key, its cell record (`loop.CELL_RECORD`) bound to the new strip, and records what was done under `spill` (the judgment and `from_strip_sha256`). The loop's `cycle/` and `cycle.source/` are not written: an alignment of a set starts from those, and recolouring a set's directions is not this verb's.
 - where the pass changes no pixel (`changed_px` 0 in the report), the strip, its sidecar, the GIF and the WebP are published as they were, byte for byte, not encoded again.
 
-On the synthetic scenarios above at a strip's scale (0.75), the cast left is within a few points of `--spill reference` keyed from the clip, the read cast within 0.5, and a loop with no cast keeps its colours; a strip's soft edge, already blended at its scale, keeps a little more cast than the frames keyed at full size. Its limits are `reference`'s, above. A WebP that is not the strip's cells as `video-loop` wrote them is refused, as is `--out-dir` over the loop it reads.
+On the synthetic characters of `tests/video/test_loop_spill.py`, the cast read off the loop is within 3 levels of the one `--spill reference` reads off its clip, 95 % of its opaque pixels come within 8 levels of that cut keyed from the clip with `--spill reference`, with the same alpha, and fewer than 8 % stay over 20 levels key-ward where over half were; asked for on a loop with no cast, the read cast is under 5 and 99 % of its colours stay within 8 levels. A strip's soft edge, already blended at its scale, can keep a little more cast than frames keyed at full size. Its limits are `reference`'s, above. A WebP that is not the strip's cells as `video-loop` wrote them is refused, as is `--out-dir` over the loop it reads, and a still, strip or sidecar it cannot read is refused in the verb's own words, not a traceback.
 
 | Question | Answered by |
 |---|---|
 | How much cast, and which of the still's key colours to keep | `frames._cast_keep`, the body of `reference_spill`, now read on keyed pictures by `cast_keep` as well |
 | The despill | `extract.trapped_spill`: the `full` pass with `spill_keep`, taken out of `remove_chroma_background` unchanged (its byte-identity tests pass) |
-| The strip's cells | `loop.Strip` `w`, `h`, `frames`, as `video-loop` crops them |
+| The strip's cells | the strip sidecar's `w`, `h` and `frames`, read by those names as `video-loop` writes them (this line has no `loop.Strip`) |
 | Writing and checking the GIF and WebP | `gif_utils.save_clean_gif`, `loop.write_webp`, `loop.verify_animation`, `loop.shown_runs`, `effect.on_black`, as `video-loop` calls them |
 | New | which cell each WebP frame is (`loop_spill._shown`): no earlier function read a loop's animation back into its cells |
 

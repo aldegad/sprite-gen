@@ -104,12 +104,25 @@ def run_loop_spill(loop_dir: Path, name: str, out_dir: Path, *, reference: Path,
         outputs["report"] = Path(report_path)
     refuse_overlap({"--reference": reference, **{f"--loop-dir {s}": p for s, p in files.items()}}, outputs, verb=VERB)
 
+    if not Path(reference).is_file():
+        raise SystemExit(f"{VERB}: no still to read the cast against: {reference} not found")
+    try:
+        with Image.open(reference) as still:
+            still.verify()
+    except OSError as err:
+        raise SystemExit(f"{VERB}: the still {reference} is not a picture: {err}") from err
     strip_bytes = files[".strip.png"].read_bytes()
-    meta = json.loads(files[".strip.json"].read_text(encoding="utf-8"))
-    # The sidecar's keys as `loop.build_strip` writes them on the 4.3 line (main names them `loop.Strip`).
-    w, h, n = int(meta["w"]), int(meta["h"]), int(meta["frames"])
-    with Image.open(files[".strip.png"]) as opened:
-        strip = opened.convert("RGBA")
+    try:
+        meta = json.loads(files[".strip.json"].read_text(encoding="utf-8"))
+        # The sidecar's keys as `loop.build_strip` writes them on the 4.3 line (main names them `loop.Strip`).
+        w, h, n = int(meta["w"]), int(meta["h"]), int(meta["frames"])
+    except (ValueError, KeyError, TypeError) as err:
+        raise SystemExit(f"{VERB}: {files['.strip.json'].name} is not a strip sidecar as video-loop writes it: {err!r}") from err
+    try:
+        with Image.open(files[".strip.png"]) as opened:
+            strip = opened.convert("RGBA")
+    except OSError as err:
+        raise SystemExit(f"{VERB}: {files['.strip.png'].name} is not a picture: {err}") from err
     cells = [strip.crop((k * w, 0, (k + 1) * w, h)) for k in range(n)]
     order, delay, webp_loop, gif_loop = _shown(files[".webp"], cells)
     new_cells, decision = recolour_cells(cells, reference, key)

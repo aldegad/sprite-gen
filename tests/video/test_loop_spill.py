@@ -173,6 +173,35 @@ def test_a_key_with_no_spill_pass_is_refused(cast, tmp_path):
         loop_spill.run_loop_spill(delivered, "walk", tmp_path / "out", reference=scene["still"], key="white")
 
 
+@pytest.mark.parametrize("broken, words", [
+    ("no still", "no still to read the cast against"),
+    ("still", "is not a picture"),
+    ("sidecar", "is not a strip sidecar"),
+    ("sidecar keys", "is not a strip sidecar"),
+    ("strip", "is not a picture"),
+])
+def test_inputs_it_cannot_read_are_refused_in_its_own_words(cast, tmp_path, broken, words):
+    scene, delivered, _, _ = cast
+    copy = tmp_path / "loop"
+    copy.mkdir()
+    for suffix in (".strip.png", ".strip.json", ".gif", ".webp"):
+        (copy / f"walk{suffix}").write_bytes((delivered / f"walk{suffix}").read_bytes())
+    still = tmp_path / "still.png"
+    still.write_bytes(Path(scene["still"]).read_bytes())
+    if broken == "no still":
+        still.unlink()
+    elif broken == "still":
+        still.write_bytes(b"not a picture")
+    elif broken == "sidecar":
+        (copy / "walk.strip.json").write_text("not json", encoding="utf-8")
+    elif broken == "sidecar keys":
+        (copy / "walk.strip.json").write_text("[]", encoding="utf-8")
+    else:
+        (copy / "walk.strip.png").write_bytes(b"not a picture")
+    with pytest.raises(SystemExit, match=f"^video-loop-spill: .*{words}"):
+        loop_spill.run_loop_spill(copy, "walk", tmp_path / "out", reference=still, key="magenta")
+
+
 def test_a_cell_shown_twice_in_a_row_is_shown_twice_again(cast, tmp_path):
     """A loop whose WebP shows a cell twice in a row (one frame of twice the delay, as a ghost given way or `--between
     nearest` makes it): the recoloured WebP shows the new cell for as long, and the GIF too."""
