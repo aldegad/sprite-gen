@@ -29,7 +29,6 @@ from sprite_gen.video import effect
 from sprite_gen.video import evidence as evidence_mod
 from sprite_gen.video import frames as frames_mod
 from sprite_gen.video import loop as loop_mod
-from sprite_gen.video.loop_vocab import CYCLE_LIFETIME
 
 VERB = "video-loop-spill"
 KIND = "sprite-gen-video-loop-spill"
@@ -106,7 +105,8 @@ def run_loop_spill(loop_dir: Path, name: str, out_dir: Path, *, reference: Path,
 
     strip_bytes = files[".strip.png"].read_bytes()
     meta = json.loads(files[".strip.json"].read_text(encoding="utf-8"))
-    w, h, n = int(meta[loop_mod.Strip.W]), int(meta[loop_mod.Strip.H]), int(meta[loop_mod.Strip.FRAMES])
+    # The sidecar's keys as `loop.build_strip` writes them on the 4.3 line (main names them `loop.Strip`).
+    w, h, n = int(meta["w"]), int(meta["h"]), int(meta["frames"])
     with Image.open(files[".strip.png"]) as opened:
         strip = opened.convert("RGBA")
     cells = [strip.crop((k * w, 0, (k + 1) * w, h)) for k in range(n)]
@@ -128,7 +128,7 @@ def run_loop_spill(loop_dir: Path, name: str, out_dir: Path, *, reference: Path,
     atomic_write_text(outputs["out.strip.json"], json.dumps(meta, indent=2) + "\n")
 
     pick = [new_cells[k] for k in order]
-    on_black = meta.get(loop_mod.Strip.KIND) == CYCLE_LIFETIME
+    on_black = meta.get("kind") == "lifetime"  # `loop.run_loop`'s lifetime cut, laid on black (effect.on_black)
     gif_pick = [effect.on_black(im) for im in pick] if on_black else pick
     save_clean_gif(gif_pick, outputs["out.gif"], duration_ms=delay, loop=gif_loop, alpha_threshold=128, opaque=on_black)
     loop_mod.write_webp(pick, outputs["out.webp"], delay_ms=delay, loop=webp_loop)
