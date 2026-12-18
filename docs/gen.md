@@ -44,12 +44,19 @@ have, and where an interactive ChatGPT login cannot exist — and every call is
 billed against that key. So it is registered, documented, and runs **only when the
 user chose it**:
 
-- it runs when `--provider openai` names it, or when it is the user's own answer
-  for a default codex that cannot run ([below](#when-codex-cannot-run--ask-or-what-you-chose));
-- it is never a default: `SPRITE_GEN_DEFAULT_PROVIDER=openai` is **refused**, not
-  honoured, and nothing reaches it unasked;
-- the guided flow (`sprite-gen workflow`) never offers it as the image provider; it
-  offers it once, as one answer to "codex cannot run here — what now?", billing named;
+- it runs when `--provider openai` names it, when it is the user's own answer
+  for a default codex that cannot run ([below](#when-codex-cannot-run--ask-or-what-you-chose)),
+  or when the user made it their own default: `SPRITE_GEN_DEFAULT_PROVIDER=openai`, or a
+  saved image provider (`sprite-gen defaults save --kind image --image-provider openai`),
+  which the guided flow (`sprite-gen workflow`) reads; `gen` without `--provider` reads
+  the environment variable alone, never the saved image provider;
+- it is never the hard default, and nothing reaches it unasked. A default openai with no
+  `OPENAI_API_KEY` stops naming the variable, as a named one does; it falls to no other
+  provider and the codex-unavailable answer does not apply to it;
+- the guided flow's question (`sprite-gen workflow`) never offers it as the image
+  provider; a user who gives it to the guide or has saved it is still asked the billing
+  question each time, and the guide offers it once, as one answer to "codex cannot run
+  here — what now?", billing named;
 - having `OPENAI_API_KEY` in the environment changes no route by itself;
 - every call it does make prints one stderr line naming the charge *before* the
   request leaves.
@@ -58,15 +65,18 @@ If you are one person generating sprites, use `codex` or `grok`. `higgsfield` ru
 the way `grok` does: on its CLI login first and on its key only without one
 ([Higgsfield](#higgsfield--its-cli-login-first-its-api-key-without-one)). It is not the
 hard default and the guided flow does not offer it; `--provider higgsfield` or
-`SPRITE_GEN_DEFAULT_PROVIDER=higgsfield` chooses it. `antigravity` is chosen the same way, and
-runs on its login only ([Antigravity](#antigravity--the-agy-cli-login)).
+`SPRITE_GEN_DEFAULT_PROVIDER=higgsfield` chooses it. `antigravity` runs on its login only
+([Antigravity](#antigravity--the-agy-cli-login)). It is not the hard default either, but the guided
+flow offers it as the image provider and as an answer to a codex that cannot run, so both can be
+saved (`sprite-gen defaults save --kind image --image-provider antigravity`,
+`--codex-unavailable antigravity`).
 
 ## Default provider selection
 
 `--provider` is **optional**. When omitted, the backend is resolved by a fixed
 precedence:
 
-1. **`SPRITE_GEN_DEFAULT_PROVIDER`** env var (`codex`, `grok`, `higgsfield` or `antigravity`) — the user override.
+1. **`SPRITE_GEN_DEFAULT_PROVIDER`** env var (`codex`, `grok`, `openai`, `higgsfield` or `antigravity`) — the user override.
    An unknown value fails loud.
 2. **`codex`** — the hard default (GPT `image_gen`).
 
@@ -123,17 +133,18 @@ provider, and the saved choice below is not read for it. Codex cannot run when
   ran, so for a call that names no provider the same choice applies there: the call
   runs again on the chosen provider.
 
-What happens then is the user's choice, one of three:
+What happens then is the user's choice, one of four:
 
 | Choice | What a call that names no provider does |
 |---|---|
-| `ask` (the default) | Nothing is generated. One stderr line `sprite-gen ask codex-unavailable: {…}` and **exit 75**: the line's JSON holds `cause`, `reason` (the reading's own words), `question`, and `choices` — the flag that runs each answer (`--provider openai`, `--provider grok`; `video-set`: `--still-provider …`), `stop` null. The agent asks the user ([SKILL](../SKILL.md#when-codex-cannot-run--exit-75)). |
+| `ask` (the default) | Nothing is generated. One stderr line `sprite-gen ask codex-unavailable: {…}` and **exit 75**: the line's JSON holds `cause`, `reason` (the reading's own words), `question`, and `choices` — the flag that runs each answer (`--provider openai`, `--provider grok`, `--provider antigravity`; `video-set`: `--still-provider …`), `stop` null. The agent asks the user ([SKILL](../SKILL.md#when-codex-cannot-run--exit-75)). |
 | `grok` | Runs on grok. One stderr line says codex could not run, why, and whose choice grok was; the report keeps `provider_fallback` (`from`, `to`, `cause`, `reason`, `default_source`, `chosen_by`). |
 | `openai` | Runs on the OpenAI API, billed per call: the same switch line and `provider_fallback`, and the charge line every `openai` call prints. |
+| `antigravity` | Runs on the `agy` CLI login: the same switch line and `provider_fallback`. A flag it does not take (`--quality`, `--resolution`, `--facing` with `--ref`, `--alpha-mode native`, a fourth `--ref`, a `--model` that `agy models` does not list) is refused by name, as on `--provider antigravity`. |
 
 The choice is read in this order, only when codex cannot run:
-`SPRITE_GEN_CODEX_UNAVAILABLE` (`ask` / `grok` / `openai`, an unknown value fails
-loud), then the saved one (`sprite-gen defaults save --codex-unavailable …`, in the
+`SPRITE_GEN_CODEX_UNAVAILABLE` (`ask` / `grok` / `openai` / `antigravity`, an unknown
+value fails loud), then the saved one (`sprite-gen defaults save --codex-unavailable …`, in the
 [one settings file](user-workflow.md#one-settings-owner); `chosen_by: saved`), then
 `ask`. The guided flow asks it once and saves it.
 
@@ -252,8 +263,23 @@ a refusal OpenAI documents as a request not taken is sent again, nothing else is
 [subscription first](#subscription-first--openai-runs-only-when-you-chose-it) for why
 nothing routes here on its own.
 
-The default model is `gpt-image-2.5-flare`; `--model` selects another gpt-image
-model. New images use `POST /v1/images/generations` (JSON); attaching `--ref` uses
+The default model is `gpt-image-2.6-flare`, the one OpenAI names for new integrations
+(`gpt-image-2.5-flare` until 2026-12-18); `--model` selects another gpt-image model.
+
+**Size.** `--aspect-ratio` picks one of the fixed sizes in `openai_provider.SIZES`
+(`1:1` is `1024x1024`, `16:9` is `1536x864`, the longest side 1536). `--size
+WIDTHxHEIGHT` asks for an exact size instead, and is the way to 4K: both sides
+multiples of 16, neither over 3840, the ratio within 1:3 to 3:1, and 655,360 to
+8,294,400 pixels, so `3840x2160` and `2160x3840` are the largest
+(`openai_provider.check_size`, from OpenAI's image-generation guide, 2026-12-18; it
+applies to edits as well). A size outside that, or one given with an `--aspect-ratio`
+of another shape, is refused before the key is read. The layout guide is drawn in
+the size's shape. OpenAI calls sizes above `2560x1440` experimental on GPT-Image-2.5.
+A 4K picture costs more than a 1024 one: OpenAI bills image output by token
+($30 per million on gpt-image-2.5 and 2.6; a model can use a different number of tokens for one
+picture at the same quality), and the report's `usage` says what one
+call used. Only openai takes `--size`; every other provider, the cloud included, refuses it
+before anything is sent. New images use `POST /v1/images/generations` (JSON); attaching `--ref` uses
 `POST /v1/images/edits`, which takes **multipart/form-data** with the references as
 repeated `image[]` parts in the order given (up to 16). A reference that is not a
 readable PNG, JPEG or WebP fails before upload, and parts are named by position, not
@@ -531,6 +557,7 @@ sprite-gen gen \
   [--aspect-ratio 1:1]    # every provider but codex (ignored), e.g. 1:1 or 16:9; grok single-ref edits inherit the source ratio; openai maps it to a gpt-image size; higgsfield sends it when the model takes it; antigravity takes seven ratios
   [--quality low|medium|high|xhigh|max|auto] # billed effort; openai takes the range, grok takes auto/low/medium, higgsfield what the model declares
   [--resolution 1k|1.5k|2k]  # grok output-size tier, priced with --quality; higgsfield sends it when the model takes it
+  [--size WIDTHxHEIGHT]   # openai only: an exact size up to 3840x2160 (sides multiples of 16, ratio 1:3 to 3:1); every other provider refuses it
   [--model ID]            # grok and openai: the image model; higgsfield: a CLI job type on the login, a documented endpoint on the key; codex and antigravity: the driver model for this call
   [--layout-guide [figure]]  # attach the one-slot figure layout guide (bare flag)
   [--direction side|front|back|front_diagonal|back_diagonal [--facing right|left]] # add the engine's view sentence
@@ -596,7 +623,7 @@ strategy it can execute, and `--alpha-mode auto` (the default) follows it:
 | Strategy | Who | What happens | Refused when |
 |---|---|---|---|
 | `native` | `codex` (**first choice**), `openai` (`background: transparent`) | On codex the transport prompt asks image_gen for a genuinely transparent background; on openai the request carries `background: transparent` with `output_format: png`, which the API answers with a real alpha channel. Either way the decoded PNG's alpha is **measured**: no alpha band or `alpha_zero_pct: 0.0` refuses to publish, RGB under alpha 0 is scrubbed, partial alpha (1–254) is left as produced and reported as `partial_alpha_pct`. | The model drew a checkerboard / flat background (RGB image) — nothing can recover alpha from that, so the run fails instead of silently keying. |
-| `chroma` | `grok`, `higgsfield` and `antigravity` (only option), `codex` with `--alpha-mode chroma` | Generate on a `#FF00FF` (or `#00FF00`) background — pick the key by subject colour (magenta subjects → green key) — and matte it out. Gradients and texture within that chroma family are supported. | `alpha_zero_pct: 0.0` after keying, or stale RGB under alpha 0; and, before keying, a background painted as a transparency checkerboard (below). |
+| `chroma` | `grok`, `higgsfield` and `antigravity` (only option), `codex` with `--alpha-mode chroma` | Generate on a `#FF00FF` (or `#00FF00`) background — pick the key by subject colour (magenta subjects → green key) — and matte it out. Gradients and texture within that chroma family are supported. | `alpha_zero_pct: 0.0` after keying, nothing of the picture left (99.9 % or more keyed), or stale RGB under alpha 0; and, before keying, a background painted as a transparency checkerboard or in a colour with no chroma (below). |
 
 - **`auto` steps down to `chroma` when `--ref` is attached**, on either native provider. The decision is made before
   the model runs, printed to stderr, and recorded as `alpha.strategy_source:
@@ -635,6 +662,20 @@ strategy it can execute, and `--alpha-mode auto` (the default) follows it:
   behind transparent pixels instead. The matte reads the key off the borders, so it reads
   the checkerboard and keys nearly the whole image away: a sheet keyed that way has
   nothing left to cut. A caller generates again.
+- **A background with no chroma is refused before keying.** Asked for a key background, a
+  model sometimes draws on white (or grey, or black). The matte works on chroma alone, where
+  white, grey and black are one colour, so keyed on that reading it took the figure's whites,
+  greys and outlines with the background and published a fully transparent picture (exit 0).
+  The border reading the matte keys on (`extract.detect_background_key_ycc`) is judged by
+  `extract.achromatic_key`, the matte's own rule ([chroma-alpha](chroma-alpha.md#chromamode-ycbcr--chrominance-plane-matting-opt-in)),
+  and such a background stops the run with `the background is #FDFDFD, a colour with no chroma
+  … not the green key the image was asked for`. The other key, and a shaded or pale key, are
+  keyed as before. A raw whose background is already transparent (`chroma.alpha_verdict`:
+  `real-alpha`) has no painted background to refuse: `--alpha-mode chroma` keys it on the
+  declared key, so its outlines and greys stay.
+- **A keyed picture with nothing left is refused.** 99.9 % or more of it keyed (the measured
+  matte's bar for no subject left, `measured_matte.FULL_BACKGROUND_SHARE`) stops the run with
+  `keying left nothing of the picture`, as `alpha_zero_pct: 0.0` does at the other end.
 - `--alpha-mode chroma` on codex is for prompts that already carry a key background: the native request is **not** added to the prompt
   and the raw is keyed like a grok run.
 - `--alpha-mode native` on a `chroma`-only provider **fails loud before any model

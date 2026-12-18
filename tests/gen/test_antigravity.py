@@ -25,6 +25,7 @@ from sprite_gen.gen.antigravity_provider import AntigravityProvider
 from sprite_gen.gen.base import LOGINS_ENV, PROVIDER_ANTIGRAVITY, GenTimeoutError
 from sprite_gen.video import batch
 from sprite_gen.workflow import capabilities
+from sprite_gen.workflow.access import probe_access
 from sprite_gen.workflow.catalog import GUIDED_PROVIDERS, PROVIDER_LABELS
 
 MAIN = "0b7c1d52-5f0e-4c55-9a53-0d4f7f1c0001"
@@ -515,7 +516,25 @@ def test_capabilities_offer_it_for_pictures_and_not_for_clips():
 
 def test_it_runs_on_a_subscription_and_is_a_default_only_when_the_user_names_it(monkeypatch):
     assert logo_mod.route_of(antigravity.AUTH_SOURCE_LOGIN) == "subscription"
-    assert PROVIDER_ANTIGRAVITY in PROVIDER_LABELS and PROVIDER_ANTIGRAVITY not in GUIDED_PROVIDERS
-    assert PROVIDER_ANTIGRAVITY not in gen.EXPLICIT_ONLY_PROVIDERS and gen.HARD_DEFAULT_PROVIDER == "codex"
+    assert PROVIDER_ANTIGRAVITY in PROVIDER_LABELS and PROVIDER_ANTIGRAVITY in GUIDED_PROVIDERS
+    assert gen.HARD_DEFAULT_PROVIDER == "codex"
     monkeypatch.setenv(gen.DEFAULT_PROVIDER_ENV, "antigravity")
     assert gen.resolve_default_provider() == ("antigravity", None)
+
+
+def test_the_guides_access_check_asks_agy_for_its_models_and_never_runs_a_picture(agy, monkeypatch):
+    ready = probe_access("antigravity")
+    assert ready["login"] == "ready" and ready["billing"] == "subscription" and ready["subscription"] == "unknown"
+    assert agy.calls == [["models"]]
+    monkeypatch.setenv(LOGINS_ENV, "off")
+    off = probe_access("antigravity")
+    assert off["login"] == "unavailable" and "SPRITE_GEN_LOGINS=off" in off["reason"]
+    assert agy.calls == [["models"]]  # logins off: agy is not asked
+
+
+def test_the_guides_access_check_says_agy_is_not_signed_in(monkeypatch):
+    monkeypatch.delenv(LOGINS_ENV, raising=False)
+    monkeypatch.setattr(antigravity, "_spawn", lambda argv, **kwargs: subprocess.CompletedProcess(
+        argv, 1, stdout="", stderr="Error: Please sign in"))
+    state = probe_access("antigravity")
+    assert state["login"] == "unavailable" and "not signed in" in state["reason"]

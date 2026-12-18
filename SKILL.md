@@ -1,6 +1,6 @@
 ---
 name: sprite-gen
-version: 4.4.0
+version: 4.5.0
 description: "Generates images and game sprites through GPT, Grok, Higgsfield or Antigravity with guided provider choices, separate saved defaults, automatic cleanup and optional curation. Handles sprite requests, ordinary image generation/editing, typography logos (로고, 타이포그래피, 타이틀 글자, 타이틀 로고, wordmark, logo, title lettering: a title screen drawn with the title in it, its lettering lifted out transparent), standalone image-to-video clips (i2v, animate this still, 그록 영상, 이매진 비디오, 힉스필드 영상, 스틸 움직여줘, first/last frame, reference-to-video, 영상 이어붙이기, 영상 편집, extend/edit a clip), clips from a video MCP on the agent (ZCRE, 지크 MCP), chroma removal, animation atlases, video loops, 큐레이션뷰, image candidates, 팔레트 스왑, palette swap, recolor, engine exports, repeating backgrounds, projected shadows, talking face layers over body motions (말하는 얼굴, 입 맞추기, 얼굴 층, lip sync, face pack), motion/contact inspection and optional scene composition from existing assets."
 license: Apache-2.0
 depends_on:
@@ -69,7 +69,8 @@ Ask it in these words, with the reason from the line's `cause` (`login`: "로그
 > 지피티(codex)를 지금 쓸 수 없어요 — {이유}. 어떻게 할까요?
 > 1. OpenAI API 로 만들기 (호출당 과금)
 > 2. 그록으로 만들기
-> 3. 멈추기
+> 3. 안티그래비티로 만들기 (`agy` 로그인)
+> 4. 멈추기
 
 ## Cloud Animator Mode (`--provider cloud`, Optional)
 
@@ -134,7 +135,7 @@ front-facing observations also remain unchanged. Mirroring does not preserve lef
 | Image on Higgsfield (GPT Image 2.6 and the other models of the `higgsfield` CLI) | `gen --provider higgsfield [--model <job type>]` — the `higgsfield` CLI login first (`higgsfield auth login`); without one `HF_API_KEY_ID` + `HF_API_KEY_SECRET`, **billed per call**, said on stderr; no vision call, so no facing check with `--ref` | [gen](docs/gen.md#higgsfield--its-cli-login-first-its-api-key-without-one) |
 | Image or edit on Antigravity (안티그래비티, `agy`) | `gen --provider antigravity [--ref …]` (up to three) — the official `agy` CLI on its own login only (run `agy` to sign in); no key, no clips (`video` refuses it), no vision call. Google's terms permit it and its FAQ does not match: read [Terms](docs/gen.md#antigravity--the-agy-cli-login) before using it with an account | [gen](docs/gen.md#antigravity--the-agy-cli-login) |
 | Pixel art the model draws directly as a grid, 8–48 px, on your Claude subscription (`claude` signed in), or without one on `ANTHROPIC_API_KEY`, **billed per call** | `pixel-draw` | [pixel-draw](docs/pixel-draw.md) |
-| Image generation with no login available (server, container, SaaS) | `gen --provider openai` — server/SaaS route on `OPENAI_API_KEY`, **billed per call**, never a default; it runs only when named, or when the user chose it for a codex that cannot run | [gen](docs/gen.md#subscription-first--openai-runs-only-when-you-chose-it) |
+| Image generation with no login available (server, container, SaaS) | `gen --provider openai` — server/SaaS route on `OPENAI_API_KEY`, **billed per call**, never the hard default; it runs only when named, when the user chose it for a codex that cannot run, or when the user made it their own default (`SPRITE_GEN_DEFAULT_PROVIDER=openai`, a saved image provider). `--size WIDTHxHEIGHT` asks it for an exact size, up to `3840x2160` | [gen](docs/gen.md#subscription-first--openai-runs-only-when-you-chose-it) |
 | Stills and motion clips on the SpriteGen cloud with no local setup, **billed in SpriteGen credits**, never a default: only when the user asks for the cloud | `login`, `gen --provider cloud`, `anim --provider cloud`, `open`, `pull --with-normals` | [cloud](docs/cloud.md) |
 | Base and direction anchors | `anchor` | [directional-anchor-workflow](docs/directional-anchor-workflow.md) |
 | Curation view or existing image candidates | `curation`, `unpack-atlas --pngs-dir` | [curation](docs/curation.md) |
@@ -149,7 +150,7 @@ front-facing observations also remain unchanged. Mirroring does not preserve lef
 | Read a delivery for frames that show a figure's picture again and name them against hold lists | `inspect-holds` | [asset-tools](docs/asset-tools.md#frames-shown-again) |
 | Optional scene placement, lighting, camera and render | `scene-render`, `scene-inspect` | [scene](docs/scene.md) |
 | What the engine can do, for an agent or a tool to read once: every verb and argument, the providers each may call and be billed by (one JSON line, a quarter of every `--help`); a sandbox that reaches the providers through a relay: `SPRITE_GEN_<PROVIDER>_BASE_URL` (`OPENAI`, `XAI`, `ANTHROPIC`, `HIGGSFIELD`) moves a provider's calls and the files it hands back, `SPRITE_GEN_LOGINS=off` runs every call on its API key | `capabilities` | [capabilities](docs/capabilities.md), [provider addresses](docs/gen.md#provider-addresses) |
-| Defaults | `defaults show`, `defaults save` (`--codex-unavailable ask\|grok\|openai`: what to do when codex cannot run; `--codex-model` / `--codex-effort`: the model a codex generation runs on, built in `gpt-6.1-terra` at `medium`, `--model` wins for one call), `defaults clear` (`--kind`, or `--setting codex_model`) | [user-workflow](docs/user-workflow.md#one-settings-owner) |
+| Defaults | `defaults show`, `defaults save` (`--codex-unavailable ask\|grok\|openai\|antigravity`: what to do when codex cannot run; `--codex-model` / `--codex-effort`: the model a codex generation runs on, built in `gpt-6.1-terra` at `medium`, `--model` wins for one call), `defaults clear` (`--kind`, or `--setting codex_model`) | [user-workflow](docs/user-workflow.md#one-settings-owner) |
 
 Say a thing once: what an option says, leave out of the prompt. `--direction`, `--facing`, `--handed`, the key background and `video --direction side` each add their own sentence after your text, in one place. Your prompt carries the subject, its design and its pose. Text that says the opposite of an option ("facing left" with `--facing right`, the item on the other wrist) is sent as written with a warning (`extra.prompt_notes`, `video-prompt`'s `warnings`): fix the prompt, do not send it — [prompt-assembly](docs/prompt-assembly.md).
 

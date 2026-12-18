@@ -368,6 +368,14 @@ def test_chroma_key_transparent_removes_textured_gradient_background(
     assert keyed.getpixel((48, 32))[3] == 255
 
 
+def _subject_on_key(size=(8, 8), key=(255, 0, 255, 255)) -> Image.Image:
+    """A key background with a subject on it: a keyed picture with nothing left is refused."""
+    image = Image.new("RGBA", size, key)
+    width, height = size
+    image.paste((200, 90, 20, 255), (width // 4, height // 4, width - width // 4, height - height // 4))
+    return image
+
+
 class _FakeProvider:
     name = "fake"
     transparency = gen_base.TRANSPARENCY_CHROMA
@@ -380,7 +388,7 @@ class _FakeProvider:
     def generate(self, request: GenRequest, workdir: Path):
         self.calls += 1
         self.requests.append(request)
-        Image.new("RGBA", self.size, (255, 0, 255, 255)).save(request.raw)
+        _subject_on_key(self.size).save(request.raw)
         return gen_base.ProviderRun(provider=self.name, elapsed_seconds=1.23, model=request.model)
 
 
@@ -498,7 +506,7 @@ def test_alpha_mode_native_is_refused_on_a_chroma_provider(tmp_path: Path, monke
 def test_alpha_mode_chroma_forces_keying_on_a_native_provider(tmp_path: Path, monkeypatch) -> None:
     # The prompt already carries a magenta key: the native provider is told NOT to
     # return alpha and the raw is keyed out like any chroma run.
-    fake = _FakeNativeProvider(Image.new("RGBA", (8, 8), (255, 0, 255, 255)))
+    fake = _FakeNativeProvider(_subject_on_key())
     monkeypatch.setattr(gen, "_make_provider", lambda name, *, keep_session: fake)
     out = tmp_path / "asset.png"
     report = tmp_path / "report.json"

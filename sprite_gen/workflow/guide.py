@@ -14,6 +14,15 @@ from .catalog import (CURATION, FIELDS, FLOWS, GENERAL_FIELDS, IMAGE_PROVIDER, M
 from .preferences import read_settings
 
 
+def _question(field: str) -> dict:
+    """The question for `field`, offering what the catalog says it offers (`offered`), all its options without one."""
+    spec = {key: value for key, value in FIELDS[field].items() if key != "offered"}
+    offered = FIELDS[field].get("offered")
+    if offered is not None:
+        spec["options"] = {key: label for key, label in spec["options"].items() if key in offered}
+    return {"field": field, **spec}
+
+
 def guide(kind: str, *, stage: str = "start", base_image: Path | None = None, result: Path | None = None,
           choices: dict | None = None, confirmed_access: tuple[str, ...] = (), confirm_api_billing: bool = False) -> dict:
     explicit = validate_choices(kind, choices or {})
@@ -37,11 +46,11 @@ def guide(kind: str, *, stage: str = "start", base_image: Path | None = None, re
     if stage == "start":
         for field in active_fields:
             if field not in selected:
-                questions.append({"field": field, **FIELDS[field]})
+                questions.append(_question(field))
         if codex_choice_source == "default":
             questions.append({"field": CODEX_UNAVAILABLE_SETTING, **GENERAL_FIELDS[CODEX_UNAVAILABLE_SETTING],
                               "save": "general"})
-        # Report both candidates while choosing, then only the services actually
+        # Report every candidate while choosing, then only the services actually
         # used. One probe per provider: its images and videos share one credential.
         required = set()
         if IMAGE_PROVIDER in active_fields and selected.get(IMAGE_PROVIDER):
@@ -49,7 +58,7 @@ def guide(kind: str, *, stage: str = "start", base_image: Path | None = None, re
         motion = MOTION_METHODS.get(selected.get(MOTION_METHOD, ""))
         if motion:
             required.add(motion["provider"])
-        candidates = required or set(FIELDS[IMAGE_PROVIDER]["options"])
+        candidates = required or set(_question(IMAGE_PROVIDER)["options"])
         for provider in sorted(candidates):
             state = probe_access(provider)
             access.append(state)
@@ -70,7 +79,7 @@ def guide(kind: str, *, stage: str = "start", base_image: Path | None = None, re
         if missing:
             raise ValueError("finish requires the actual generation choices: " + ", ".join(missing))
         if CURATION not in selected:
-            questions.append({"field": CURATION, **FIELDS[CURATION]})
+            questions.append(_question(CURATION))
         elif not stored:
             questions.append({"field": "save_defaults", "question": "이번 선택을 다음 작업에도 기본으로 사용할까요?",
                               "options": {"yes": "기본 설정으로 저장", "no": "이번에만 사용"}})

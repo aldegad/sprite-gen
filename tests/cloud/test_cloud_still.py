@@ -253,7 +253,7 @@ def test_a_still_not_done_when_the_wait_ends_names_the_key_that_fetches_it(cloud
 @pytest.mark.parametrize("flags", [["--model", "gpt-image-2"], ["--resolution", "1k"], ["--alpha-mode", "chroma"],
                                    ["--decontam", "auto"], ["--facing-fix", "mirror"], ["--trim-alpha"],
                                    ["--layout-guide"], ["--white-check", "check.png"], ["--keep-session"],
-                                   ["--workdir", "work"]])
+                                   ["--workdir", "work"], ["--size", "3840x2160"]])
 def test_a_flag_of_the_local_pipeline_is_refused_by_name_before_anything_is_sent(cloud, tmp_path, flags, capsys) -> None:
     sign_in(cloud)
     assert run_cli(_gen(tmp_path / "knight.png", "--yes", *flags)) == 1

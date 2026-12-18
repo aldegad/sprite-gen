@@ -181,8 +181,9 @@ def codex_unavailable_question(cause: str, reason: str, *, flag: str = "--provid
         "cause": cause,
         "reason": reason,
         "question": f"codex cannot run here ({reason}). Generate with the OpenAI API (billed per call), "
-                    "with Grok, or stop?",
-        "choices": {PROVIDER_OPENAI: f"{flag} {PROVIDER_OPENAI}", PROVIDER_GROK: f"{flag} {PROVIDER_GROK}", "stop": None},
+                    "with Grok, with Antigravity, or stop?",
+        "choices": {**{provider: f"{flag} {provider}" for provider in
+                       (PROVIDER_OPENAI, PROVIDER_GROK, PROVIDER_ANTIGRAVITY)}, "stop": None},
     }
 
 
@@ -294,6 +295,18 @@ def verify_png(path: Path) -> int:
     return len(data)
 
 
+def ratio_sides(aspect_ratio: str | None) -> tuple[float, float] | None:
+    """`--aspect-ratio` `W:H` as its two positive sides; None for no ratio (None, "" or `auto`). The one reading of
+    W:H that the layout guide and an exact size's check both use; ValueError where it is not two positive numbers."""
+    if aspect_ratio in (None, "", "auto"):
+        return None
+    width_part, height_part = str(aspect_ratio).split(":")
+    width, height = float(width_part), float(height_part)
+    if not (width > 0 and height > 0):
+        raise ValueError(aspect_ratio)
+    return width, height
+
+
 @dataclass
 class GenRequest:
     """A single image generation request."""
@@ -310,6 +323,9 @@ class GenRequest:
     # (grok: `1k`); a provider that cannot size its output this way is an error,
     # not a downgrade.
     resolution: str | None = None
+    # An exact output size, `WIDTHxHEIGHT` in pixels. None = sized from `aspect_ratio`. Only openai takes one
+    # (`gen.EXACT_SIZE_PROVIDERS`); its limits are `openai_provider.check_size`'s.
+    size: str | None = None
     # Ask the model for a genuinely transparent background (alpha channel). Only
     # legal for a provider whose `transparency` is `native`; the orchestrator gates
     # it and the provider carries the request into its transport prompt.

@@ -886,6 +886,16 @@ _YCC_REMATTE_OPAQUE_FRAC = 0.60  # opaque-ratio spike → key likely mis-detecte
 _YCC_REMATTE_RESIDUE_FRAC = 0.025  # declared-key residue spike → matting incomplete
 
 
+def achromatic_key(colour: tuple[int, int, int]) -> bool:
+    """Whether `colour` has no chroma the CbCr matte can key: it sits within `_YCC_CHROMA_IN` of the
+    neutral point (Cb = Cr = 128), where every white, grey and black pixel sits, so a matte against it
+    erases the subject's own whites, greys and outlines outright and the border flood takes the rest.
+    One judgment: the matte never keys on such a reading of the borders
+    (`remove_chroma_background_ycbcr`), and `gen.chroma.key_transparent` refuses a background read so."""
+    _, cb, cr = rgb_to_ycc(*colour)
+    return math.hypot(cb - 128.0, cr - 128.0) <= _YCC_CHROMA_IN
+
+
 def rgb_to_ycc(red: int, green: int, blue: int) -> tuple[float, float, float]:
     """BT.601 YCbCr, 8-bit range, chroma centered on 128."""
     luma = 0.299 * red + 0.587 * green + 0.114 * blue
@@ -1237,9 +1247,17 @@ def remove_chroma_background_ycbcr(
             out, opaque_frac, residue = retry, retry_frac, retry_residue
             used_declared = True
 
+    if not used_declared and achromatic_key(detected):
+        # A white, grey or black border reading is no key on the CbCr plane: keyed
+        # on, it erases every neutral pixel of the subject, and its residue against
+        # the declared key reads as clean as any — so it never wins: the declared key.
+        note(f"detected key {detected} has no chroma — rematted with declared key {tuple(chroma_key)}")
+        out, _ = _matte_ycc(rgba, chroma_key)
+        used_declared = True
+
     if not used_declared:
-        # Detected key outside the declared key's chroma family (dark/neutral
-        # border mis-read): also try the declared pure key, keep the cleaner.
+        # Detected key outside the declared key's chroma family (a dark or
+        # off-hue border mis-read): also try the declared pure key, keep the cleaner.
         _, detected_cb, detected_cr = rgb_to_ycc(*detected)
         _, declared_cb, declared_cr = rgb_to_ycc(*chroma_key)
         if math.hypot(detected_cb - declared_cb, detected_cr - declared_cr) > _YCC_KEY_RESIDUE_DIST:

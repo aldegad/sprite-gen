@@ -35,7 +35,9 @@ class _RecordingProvider:
     def generate(self, request: GenRequest, workdir: Path):
         self.requests.append(request)
         self.attached = [Image.open(ref).copy() for ref in request.refs]
-        Image.new("RGBA", (8, 8), (0, 255, 0, 255)).save(request.raw)
+        raw = Image.new("RGBA", (8, 8), (0, 255, 0, 255))
+        raw.paste((200, 90, 20, 255), (2, 2, 6, 6))  # a subject: a keyed picture with nothing left is refused
+        raw.save(request.raw)
         return gen_base.ProviderRun(provider=self.name, elapsed_seconds=0.1, model=request.model)
 
 

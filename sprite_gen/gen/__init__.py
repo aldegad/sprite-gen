@@ -17,10 +17,11 @@ only an API key, which is what a headless container (Modal worker, CI) can have.
 
 sprite-gen is subscription-first (수홍 2026-09-20). openai exists for servers and
 SaaS and is billed per call, so it runs ONLY when the user chose it (수홍 2026-10-16):
-`--provider openai` names it, or it is the user's answer for a default codex that
-cannot run (`codex_unavailable_choice`). It is never a default, never the guided
-flow's image provider, and never reached unasked. Having OPENAI_API_KEY in the
-environment changes no route by itself.
+`--provider openai` names it, it is the user's answer for a default codex that
+cannot run (`codex_unavailable_choice`), or the user made it their own default
+(SPRITE_GEN_DEFAULT_PROVIDER=openai, or a saved image provider; 2026-12-18). It is
+never the hard default, never offered by the guided flow's question, and never
+reached unasked. Having OPENAI_API_KEY in the environment changes no route by itself.
 
 Transparency is a per-provider strategy (`Provider.transparency`, declared once
 in each adapter): codex `image_gen` and openai (`background: transparent`) return a
@@ -40,7 +41,7 @@ CLI:
         [--ref REF.png ...] [--transparent [--alpha-mode auto|native|chroma]
         [--chroma-key magenta|green]] [--white-check CHECK.png] [--model ID]
         [--aspect-ratio 1:1] [--quality low|medium|high|xhigh|max|auto]
-        [--resolution 1k|1.5k|2k] [--layout-guide [figure]]
+        [--resolution 1k|1.5k|2k] [--size WIDTHxHEIGHT (openai)] [--layout-guide [figure]]
         [--report REPORT.json] [--keep-session]
     sprite-gen gen --provider cloud --prompt "..." --out DEST.png [--character SLUG] [--ref CLOUD_STILL.png]
         [--transparent] [--chroma-key green|magenta] [--direction VIEW] [--aspect-ratio 1:1] [--quality ...]
@@ -67,6 +68,7 @@ from sprite_gen.video.body_plan import Body
 
 from . import chroma as chroma_mod
 from . import codex_provider
+from . import openai_provider
 from . import facing as facing_mod
 from . import handedness as handed_mod
 from . import prompt_parts
@@ -90,6 +92,7 @@ from .base import (
     ask_codex_unavailable,
     codex_unavailable_question,
     print_json,
+    ratio_sides,
     verify_png,
 )
 from .antigravity_provider import AntigravityProvider
@@ -112,20 +115,24 @@ ALPHA_MODES = (ALPHA_MODE_AUTO, *TRANSPARENCY_STRATEGIES)
 # that is down fails loud at generation time.
 DEFAULT_PROVIDER_ENV = "SPRITE_GEN_DEFAULT_PROVIDER"
 HARD_DEFAULT_PROVIDER = PROVIDER_CODEX
-# A per-call API-billed backend is never a default: only a choice the user made
-# reaches it, so nothing routes a subscription user onto metered credit unasked
-# (구독 우선 불변식 1-2).
-EXPLICIT_ONLY_PROVIDERS = (PROVIDER_OPENAI,)
+# The per-call API-billed backend (openai) is never the hard default: only a choice the user made reaches
+# it — naming it, answering a codex that cannot run with it, or making it their own default here
+# (2026-12-18, docs/gen.md "Subscription first") — so nothing routes a subscription user onto metered credit
+# unasked (구독 우선 불변식 1-2). A default openai without its key fails as a named one does, onto no other provider.
 # What a default codex that cannot run here turns into (수홍 2026-10-16, docs/gen.md "When codex cannot run"):
 # codex is not signed in (`codex_provider.codex_login`), or `codex exec` said its usage is used up
 # (`codex_provider.CodexUsageLimit`). `ask` (the default) ends the call with one question and nothing generated
-# (`base.ask_codex_unavailable`); `grok` and `openai` run that provider, said on stderr and kept in the report
+# (`base.ask_codex_unavailable`); a provider's name runs that provider, said on stderr and kept in the report
 # (`provider_fallback`). The choice is SPRITE_GEN_CODEX_UNAVAILABLE, else the saved one (`sprite-gen defaults`,
 # key CODEX_UNAVAILABLE_SETTING), else `ask`. Until 2.44.0 it went to grok unasked.
+# `--size WIDTHxHEIGHT`, an exact output size: openai's `size` (`openai_provider.check_size` holds its limits, up to
+# 3840x2160). Every other provider sizes from --aspect-ratio or --resolution or not at all, so it refuses the flag
+# instead of dropping it from a paid call.
+EXACT_SIZE_PROVIDERS = (PROVIDER_OPENAI,)
 CODEX_UNAVAILABLE_ENV = "SPRITE_GEN_CODEX_UNAVAILABLE"
 CODEX_UNAVAILABLE_SETTING = "codex_unavailable"
 CODEX_UNAVAILABLE_ASK = "ask"
-CODEX_UNAVAILABLE_CHOICES = (CODEX_UNAVAILABLE_ASK, PROVIDER_GROK, PROVIDER_OPENAI)
+CODEX_UNAVAILABLE_CHOICES = (CODEX_UNAVAILABLE_ASK, PROVIDER_GROK, PROVIDER_OPENAI, PROVIDER_ANTIGRAVITY)
 CODEX_UNAVAILABLE_DEFAULT = CODEX_UNAVAILABLE_ASK
 
 # `--layout-guide`: the one-slot form of the guide `prepare` draws for every row
@@ -171,15 +178,13 @@ def layout_guide_size(aspect_ratio: str | None) -> tuple[int, int]:
     Only the proportions matter to the model, so the size is the ratio's own and not a
     provider's output size (codex has none to ask for).
     """
-    if aspect_ratio in (None, "", "auto"):
-        return LAYOUT_GUIDE_LONG_EDGE, LAYOUT_GUIDE_LONG_EDGE
     try:
-        width_part, height_part = str(aspect_ratio).split(":")
-        width, height = float(width_part), float(height_part)
-        if width <= 0 or height <= 0:
-            raise ValueError
+        sides = ratio_sides(aspect_ratio)
     except ValueError as exc:
         raise SystemExit(f"gen: --layout-guide cannot read aspect ratio {aspect_ratio!r}") from exc
+    if sides is None:
+        return LAYOUT_GUIDE_LONG_EDGE, LAYOUT_GUIDE_LONG_EDGE
+    width, height = sides
     scale = LAYOUT_GUIDE_LONG_EDGE / max(width, height)
     return round(width * scale), round(height * scale)
 
@@ -313,9 +318,8 @@ def resolve_default_provider() -> tuple[str, dict[str, str] | None]:
     provider with the switch (from/to/cause/reason/default_source/chosen_by).
     Returns (provider, switch_or_None).
 
-    An EXPLICIT_ONLY provider is never a default: not the hard default, not out of
-    DEFAULT_PROVIDER_ENV. It comes out of here only as the user's own answer for a
-    codex that cannot run.
+    openai comes out of here only as the user's own choice: DEFAULT_PROVIDER_ENV, or
+    the answer for a codex that cannot run. It is never the hard default.
     """
     configured = os.environ.get(DEFAULT_PROVIDER_ENV, "").strip()
     if configured:
@@ -323,13 +327,6 @@ def resolve_default_provider() -> tuple[str, dict[str, str] | None]:
             raise SystemExit(
                 f"gen: {DEFAULT_PROVIDER_ENV}={configured!r} is not a known provider; "
                 f"expected one of {', '.join(PROVIDERS)}"
-            )
-        if configured in EXPLICIT_ONLY_PROVIDERS:
-            raise SystemExit(
-                f"gen: {DEFAULT_PROVIDER_ENV}={configured!r} is refused — {configured} bills per call "
-                f"against an API key and is never a default: name it (`--provider {configured}`), or choose it "
-                f"for when codex cannot run (`sprite-gen defaults save --codex-unavailable {configured}`). Use "
-                f"{', '.join(p for p in PROVIDERS if p not in EXPLICIT_ONLY_PROVIDERS)} for a subscription route."
             )
         default, source = configured, DEFAULT_PROVIDER_ENV
     else:
@@ -460,6 +457,7 @@ def generate_image(
     aspect_ratio: str | None = None,
     quality: str | None = None,
     resolution: str | None = None,
+    size: str | None = None,
     transparent: bool = False,
     alpha_mode: str = ALPHA_MODE_AUTO,
     chroma_key: str = MAGENTA,
@@ -491,6 +489,15 @@ def generate_image(
             raise SystemExit(f"gen: reference image not found: {ref}")
 
     backend = _make_provider(provider, keep_session=keep_session)
+    # The picture's shape, which the layout guide draws: the ratio asked for, else the exact size's own.
+    shape = aspect_ratio
+    if size is not None:
+        if backend.name not in EXACT_SIZE_PROVIDERS:
+            raise SystemExit(f"gen: --size is an exact gpt-image size, which {backend.name} cannot be asked for; "
+                             f"use --provider {' or '.join(EXACT_SIZE_PROVIDERS)}, or --aspect-ratio")
+        width, height = openai_provider.check_size(size, aspect_ratio)
+        if ratio_sides(aspect_ratio) is None:  # no ratio, or `auto`: the guide takes the size's shape
+            shape = f"{width}:{height}"
     if refs and facing is not None and getattr(backend, "vision", True) is False:
         # before the provider is called: the check reads the result back, and a paid image must not end in this
         raise SystemExit(f"gen: --facing with --ref checks the result's facing with a vision call, and {backend.name} "
@@ -512,7 +519,7 @@ def generate_image(
     # takes the outline and light fills with it (2026-10-04). A key the prompt already names stays.
     parts = still_prompt(prompt, view=view, facing=facing, handed=handed, body_plan=body_plan, refs=bool(refs),
                          key=chroma_key if strategy_source == STRATEGY_SOURCE_REFS else None,
-                         layout=layout_guide_cell(aspect_ratio) if guide_kind == "figure" else None)
+                         layout=layout_guide_cell(shape) if guide_kind == "figure" else None)
     prompt = parts.text
     for line in prompt_parts.note_lines(parts):
         print(f"[gen] {line}", file=sys.stderr)
@@ -538,7 +545,7 @@ def generate_image(
         attached = list(refs)
         if guide_kind:
             guide = workdir / LAYOUT_GUIDE_NAME
-            guide_cell = draw_layout_guide(guide, aspect_ratio)
+            guide_cell = draw_layout_guide(guide, shape)
             # Last, so "the last attached image" in the prompt is the guide whatever the caller attached.
             attached.append(guide)
         request = GenRequest(
@@ -549,6 +556,7 @@ def generate_image(
             aspect_ratio=aspect_ratio,
             quality=quality,
             resolution=resolution,
+            size=size,
             native_alpha=strategy == TRANSPARENCY_NATIVE,
         )
         # 타임아웃 1회 관측 가능 재시도 — 산발 provider 스톨은 같은 호출 재시도로
@@ -768,6 +776,7 @@ def _run(args: argparse.Namespace) -> int:
         aspect_ratio=args.aspect_ratio,
         quality=args.quality,
         resolution=args.resolution,
+        size=args.size,
         transparent=args.transparent,
         alpha_mode=args.alpha_mode,
         chroma_key=args.chroma_key,
@@ -852,6 +861,16 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
             "model that declares that tier. openai sizes from "
             "--aspect-ratio, and codex and antigravity have no size to set, so they "
             "refuse this flag instead of ignoring it"
+        ),
+    )
+    parser.add_argument(
+        "--size",
+        default=None,
+        metavar="WIDTHxHEIGHT",
+        help=(
+            "an exact output size in pixels, openai only (gpt-image `size`): both sides multiples of 16, "
+            "neither over 3840, ratio within 1:3..3:1, 655,360 to 8,294,400 pixels — up to 3840x2160 (4K). "
+            "With --aspect-ratio the two must agree. Billed by size and --quality; other providers refuse it"
         ),
     )
     parser.add_argument(

@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """A call that names no provider runs on codex. When codex cannot run — no login, or the codex usage of the
 account used up — it turns into what the user chose for that (`sprite-gen defaults save --codex-unavailable`,
-SPRITE_GEN_CODEX_UNAVAILABLE): `ask` (the default) ends with one question and nothing generated, `grok` and
-`openai` run with the switch said on stderr and kept in the report. A named `--provider` runs as named. A batch
+SPRITE_GEN_CODEX_UNAVAILABLE): `ask` (the default) ends with one question and nothing generated, `grok`,
+`openai` and `antigravity` run with the switch said on stderr and kept in the report. A named `--provider` runs as named. A batch
 verb whose child asked stops with the same question. A guided request asks the choice once and saves it.
 
 Nothing is generated or billed here: codex's answers are the messages its source writes for its usage-limit errors
-(docs/gen.md "When codex cannot run"), synthesized; OpenAI's transport is fake; grok is a painter.
+(docs/gen.md "When codex cannot run"), synthesized; OpenAI's transport is fake; grok and antigravity are painters.
 """
 from __future__ import annotations
 
@@ -91,7 +91,7 @@ def codex(monkeypatch, tmp_path):
 
 
 class _Painter:
-    """A provider that draws a plain PNG: grok, wherever it is reached."""
+    """A provider that draws a plain PNG: grok and antigravity, wherever they are reached."""
 
     transparency = base.TRANSPARENCY_CHROMA
 
@@ -105,13 +105,13 @@ class _Painter:
 
 @pytest.fixture
 def made(monkeypatch):
-    """The providers a call builds, in order: codex and openai are the real adapters, grok a painter."""
+    """The providers a call builds, in order: codex and openai are the real adapters, the others painters."""
     names: list[str] = []
     real = gen._make_provider
 
     def make(name, *, keep_session):
         names.append(name)
-        return _Painter(name) if name == "grok" else real(name, keep_session=keep_session)
+        return _Painter(name) if name in ("grok", "antigravity") else real(name, keep_session=keep_session)
 
     monkeypatch.setattr(gen, "_make_provider", make)
     return names
@@ -151,9 +151,10 @@ def test_no_codex_login_and_nothing_chosen_ends_with_the_question_and_draws_noth
     assert [line for line in run.stderr.splitlines() if line.startswith(base.CODEX_UNAVAILABLE_ASK)] != []
     question = base.asked_codex_unavailable(run.stderr)
     assert question["cause"] == "login" and question["reason"] == "codex CLI not found on PATH"
-    assert question["choices"] == {"openai": "--provider openai", "grok": "--provider grok", "stop": None}
-    assert list(question["choices"]) == ["openai", "grok", "stop"]  # the line's order: dict == does not see it
-    assert "OpenAI API" in question["question"] and "Grok" in question["question"] and "stop" in question["question"]
+    assert question["choices"] == {"openai": "--provider openai", "grok": "--provider grok",
+                                   "antigravity": "--provider antigravity", "stop": None}
+    assert list(question["choices"]) == ["openai", "grok", "antigravity", "stop"]  # the line's order: dict == does not see it
+    assert all(words in question["question"] for words in ("OpenAI API", "Grok", "Antigravity", "stop"))
     assert not out.exists() and not report.exists()
 
 
@@ -190,22 +191,23 @@ def test_the_usage_limit_is_read_only_from_codexs_own_sentences():
         assert codex_provider.usage_limit([other]) is None
 
 
-# --- grok and openai: run, said and reported ------------------------------------------------------------------
+# --- a chosen provider: run, said and reported ------------------------------------------------------------------
 
 
-def test_saved_grok_runs_grok_and_says_whose_choice_it_was(tmp_path, monkeypatch, made, capsys):
-    _choose("grok")
+@pytest.mark.parametrize("chosen", ["grok", "antigravity"])
+def test_a_saved_provider_runs_and_says_whose_choice_it_was(tmp_path, monkeypatch, made, capsys, chosen):
+    _choose(chosen)
     _codex_down(monkeypatch)
     report = tmp_path / "out.json"
     assert gen.run(prompt="a red apple", out=tmp_path / "out.png", report=report) == 0
-    assert made == ["grok"]
+    assert made == [chosen]
     payload = json.loads(report.read_text(encoding="utf-8"))
-    assert payload["provider"] == "grok" and payload["provider_resolved_from"] == "fallback-from-codex"
-    assert payload["provider_fallback"] == {"from": "codex", "to": "grok", "cause": "login", "reason": NOT_SIGNED_IN,
+    assert payload["provider"] == chosen and payload["provider_resolved_from"] == "fallback-from-codex"
+    assert payload["provider_fallback"] == {"from": "codex", "to": chosen, "cause": "login", "reason": NOT_SIGNED_IN,
                                             "default_source": "hard-default", "chosen_by": "saved"}
     err = capsys.readouterr().err
     switch = [line for line in err.splitlines() if base.PROVIDER_SWITCH_WORDS in line]
-    assert len(switch) == 1 and "'grok'" in switch[0] and "saved" in switch[0] and NOT_SIGNED_IN in switch[0]
+    assert len(switch) == 1 and f"'{chosen}'" in switch[0] and "saved" in switch[0] and NOT_SIGNED_IN in switch[0]
     assert base.CODEX_UNAVAILABLE_ASK not in err
 
 
@@ -224,17 +226,18 @@ def test_saved_openai_runs_the_api_with_its_charge_line_and_reports_the_choice(t
     assert len([line for line in err if base.PROVIDER_SWITCH_WORDS in line and "'openai'" in line]) == 1
 
 
-def test_codex_usage_used_up_with_saved_grok_runs_grok_after_codex(tmp_path, codex, made, capsys):
-    _choose("grok")
+@pytest.mark.parametrize("chosen", ["grok", "antigravity"])
+def test_codex_usage_used_up_with_a_saved_provider_runs_it_after_codex(tmp_path, codex, made, capsys, chosen):
+    _choose(chosen)
     report = tmp_path / "out.json"
     assert gen.run(prompt="a red apple", out=tmp_path / "out.png", report=report) == 0
-    assert made == ["codex", "grok"] and codex["execs"] == 1
+    assert made == ["codex", chosen] and codex["execs"] == 1
     payload = json.loads(report.read_text(encoding="utf-8"))
-    assert payload["provider"] == "grok" and payload["provider_resolved_from"] == "fallback-from-codex"
-    assert payload["provider_fallback"] == {"from": "codex", "to": "grok", "cause": "usage-limit",
+    assert payload["provider"] == chosen and payload["provider_resolved_from"] == "fallback-from-codex"
+    assert payload["provider_fallback"] == {"from": "codex", "to": chosen, "cause": "usage-limit",
                                             "reason": USAGE_LIMIT_SAID[0], "default_source": "hard-default",
                                             "chosen_by": "saved"}
-    assert "'grok'" in capsys.readouterr().err
+    assert f"'{chosen}'" in capsys.readouterr().err
 
 
 def test_the_environment_answers_before_the_saved_choice(monkeypatch, capsys):
@@ -347,8 +350,9 @@ def test_video_set_whose_mid_step_redraw_asked_stops_with_the_same_question(tmp_
                       align_cycles="off")
     question = asked.value.question
     assert asked.value.code == base.CODEX_UNAVAILABLE_EXIT and question["cause"] == "login"
-    assert question["choices"] == {"openai": "--still-provider openai", "grok": "--still-provider grok", "stop": None}
-    assert list(question["choices"]) == ["openai", "grok", "stop"]
+    assert question["choices"] == {"openai": "--still-provider openai", "grok": "--still-provider grok",
+                                   "antigravity": "--still-provider antigravity", "stop": None}
+    assert list(question["choices"]) == ["openai", "grok", "antigravity", "stop"]
     payload = json.loads((root / "set.report.json").read_text(encoding="utf-8"))
     assert payload["asked"] == question and payload["items"][0]["asked"]["cause"] == "login"
 
@@ -375,7 +379,7 @@ def test_the_guide_asks_what_to_do_when_codex_cannot_run_once_and_the_answer_is_
     view = guide.guide("image", **request)
     asked = [q for q in view["questions"] if q["field"] == "codex_unavailable"]
     assert view["status"] == "needs-input" and len(asked) == 1
-    assert list(asked[0]["options"]) == ["ask", "grok", "openai"] and "과금" in asked[0]["options"]["openai"]
+    assert list(asked[0]["options"]) == ["ask", "grok", "openai", "antigravity"] and "과금" in asked[0]["options"]["openai"]
     assert view["codex_unavailable"] == {"choice": "ask", "source": "default"}
     saved = preferences.save_settings(None, {}, general={"codex_unavailable": "ask"},
                                       expected_revision=view["settings_revision"])
@@ -409,17 +413,18 @@ def test_a_version_1_settings_file_still_reads_with_nothing_chosen():
     assert settings["profiles"] == {"image": {"curation": "skip"}} and settings["general"] == {}
 
 
-def test_the_defaults_cli_saves_and_shows_the_choice(tmp_path):
-    saved = _cli("defaults", "save", "--codex-unavailable", "grok", "--expected-revision", "missing")
+@pytest.mark.parametrize("chosen", ["grok", "antigravity"])
+def test_the_defaults_cli_saves_and_shows_the_choice(tmp_path, chosen):
+    saved = _cli("defaults", "save", "--codex-unavailable", chosen, "--expected-revision", "missing")
     assert saved.returncode == 0, saved.stderr
     shown = json.loads(_cli("defaults", "show").stdout)
-    assert shown["general"] == {"codex_unavailable": "grok"} and shown["profiles"] == {}
+    assert shown["general"] == {"codex_unavailable": chosen} and shown["profiles"] == {}
     refused = _cli("defaults", "save", "--codex-unavailable", "gemini", "--expected-revision", shown["revision"])
     assert refused.returncode != 0
 
 
-def test_skill_names_the_exit_code_the_line_and_the_three_choices():
+def test_skill_names_the_exit_code_the_line_and_the_choices():
     skill = (REPO_ROOT / "SKILL.md").read_text(encoding="utf-8")
     assert f"exit {base.CODEX_UNAVAILABLE_EXIT}" in skill and base.CODEX_UNAVAILABLE_ASK.strip() in skill
-    for words in ("OpenAI API", "그록", "멈추기", "--codex-unavailable"):
+    for words in ("OpenAI API", "그록", "안티그래비티로 만들기", "멈추기", "--codex-unavailable"):
         assert words in skill
