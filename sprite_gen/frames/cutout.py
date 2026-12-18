@@ -340,7 +340,8 @@ def _measured_route(image: Image.Image, decontam: str, requested: str) -> tuple[
 
 def extract_route(image: Image.Image, kind: str, *, spill_max_fraction: float | None = None,
                   spill_min_tint: float | None = None,
-                  spill_require_hue: bool = False, decontam: str = extract_mod.OFF, decontam_fit: str = "still",
+                  spill_require_hue: bool = False, spill_keep: extract_mod.SpillKeep | None = None,
+                  decontam: str = extract_mod.OFF, decontam_fit: str = "still",
                   decontam_palette: dict[str, Any] | None = None, decontam_edge_band: int = 0,
                   background_key: tuple[int, int, int] | None = None,
                   decontam_history: dict[str, Any] | None = None,
@@ -385,6 +386,8 @@ def extract_route(image: Image.Image, kind: str, *, spill_max_fraction: float | 
         extra["spill_min_tint"] = spill_min_tint
     if spill_require_hue:
         extra["spill_require_hue"] = True
+    if spill_keep is not None:
+        extra["spill_keep"] = spill_keep
     decontam_stats: dict[str, Any] = {}
     if decontam != extract_mod.OFF:
         extra.update(decontam=decontam, decontam_fit=decontam_fit, decontam_palette=decontam_palette,
@@ -418,6 +421,7 @@ def cutout(
     spill_max_fraction: float | None = None,
     spill_min_tint: float | None = None,
     spill_require_hue: bool = False,
+    spill_keep: extract_mod.SpillKeep | None = None,
     decontam: str = extract_mod.OFF,
     decontam_fit: str = "still",
     decontam_palette: dict[str, Any] | None = None,
@@ -435,7 +439,8 @@ def cutout(
     matte, and a magenta/green background the engine does not recognise goes there too
     (`extract_route`). `spill_max_fraction` overrides the chroma
     engine's trapped-spill cluster cap and `spill_min_tint` its tint bar (None = the
-    engine default for either). `decontam` is the engine's edge decontamination
+    engine default for either); `spill_keep` is what the spill pass keeps
+    (`extract.SpillKeep`, `extract.remove_chroma_background`). `decontam` is the engine's edge decontamination
     pass: "off" (the default) keeps the matte as it is; "auto" runs it on chroma routes
     where it applies and records why not elsewhere; "palette" demands it and fails where
     it cannot run (the white matte has no key colour to remove). `decontam_edge_band`
@@ -466,7 +471,7 @@ def cutout(
     elif route in KEY_TARGETS:
         result, route_stats = extract_route(image, route, spill_max_fraction=spill_max_fraction,
                                             spill_min_tint=spill_min_tint, spill_require_hue=spill_require_hue,
-                                            decontam=decontam, decontam_fit=decontam_fit,
+                                            spill_keep=spill_keep, decontam=decontam, decontam_fit=decontam_fit,
                                             decontam_palette=decontam_palette, decontam_edge_band=decontam_edge_band,
                                             decontam_history=decontam_history, decontam_not_subject=decontam_not_subject,
                                             measure_unrecognised=measure_unrecognised)
