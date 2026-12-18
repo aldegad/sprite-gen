@@ -101,6 +101,10 @@ HEAD 의 트리(`git archive`)를 이미지로 짓는다. 리눅스 레인이 �
 2. **PR 로 `main` 머지** — `main` 은 보호 브랜치라 직접 push 가 거부된다. 머지할 커밋에서 두 레인이
    통과해야 한다(위 정의) — 러너에서 그 커밋의 깨끗한 클론으로 `scripts/linux_lane.sh`, 그 커밋을
    체크아웃한 트리에서 `modal run scripts/t4_lane.py`.
+   이 줄(4.3)의 러너는 [aldegad/sprite-gen-lane](https://github.com/aldegad/sprite-gen-lane) 의 가지 `rife-split` 에 남긴
+   워크플로다(그 레포의 main 은 `--shard` 로 나누는 뒤 판의 것이라 이 줄의 `linux_lane.sh` 를 돌리지 못한다):
+   `gh workflow run linux-lane.yml --repo aldegad/sprite-gen-lane --ref rife-split -f sha=<커밋 SHA> -f ref=<가지> -f artifact=true`.
+   `--rife-unmeasured`(exit 3)와 `--rife-only`(exit 0) 두 잡이 같은 실행에서 함께 초록이면 통과다.
 3. **태그 push** — 코드네임 접두사 없는 `vX.Y.Z` 로.
 
    ```bash
