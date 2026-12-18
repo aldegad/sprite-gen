@@ -283,8 +283,11 @@ RIFE 의 시험이 자기 파일 밖에서 읽는 것(`tests/conftest.py`, `test
    "한 묶음" 1 처럼 릴리즈 커밋을 만든다(CHANGELOG 의 `## vX.Y.Z - <제목>` 절, `pyproject.toml`, `SKILL.md`). 충돌을 푼
    것이 수정의 뜻을 바꾸면 멈춘다.
 2. **main 에 머지하지 않는다** — 가지를 push 하고, 그 가지 머리 SHA 에서 **그 트리의** `docs/release.md` 가 정한 레인을
-   돈다. 옛 트리의 문서와 스크립트가 그 릴리즈의 절차다(레인 스크립트도 그 트리의 것이 돈다). 태그는 레인이 잰 바로
-   그 커밋에 붙인다. 통과는 트리 하나의 것이므로 머지 커밋이 없어도 같은 규칙이다. 패키지와 페이지는 "한 묶음" 4–6 과
+   돈다. 옛 트리의 문서와 스크립트가 그 릴리즈의 절차다(레인 스크립트도 그 트리의 것이 돈다). `--shard` 를 모르는 옛
+   트리(4.3 줄처럼 `linux_lane.sh` 가 `--rife-unmeasured`·`--rife-only` 로 나뉘는 것)는 레인 레포의 가지 `rife-split`
+   에 남긴 옛 워크플로로 돈다: `gh workflow run linux-lane.yml --repo aldegad/sprite-gen-lane --ref rife-split -f sha=<가지
+   머리 SHA> -f ref=<가지> -f artifact=true`. 그 실행은 `--rife-unmeasured`(exit 3)와 `--rife-only`(exit 0) 두 잡이
+   함께 초록이면 통과다. 태그는 레인이 잰 바로 그 커밋에 붙인다. 통과는 트리 하나의 것이므로 머지 커밋이 없어도 같은 규칙이다. 패키지와 페이지는 "한 묶음" 4–6 과
    같다.
 3. **Latest 를 되돌린다** — `gh release create` 는 새 릴리즈를 Latest 로 만든다. 더 높은 버전이 이미 공개돼 있으면
    페이지를 낸 바로 뒤 그 버전으로 되돌리고 확인한다.
