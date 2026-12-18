@@ -295,6 +295,18 @@ def verify_png(path: Path) -> int:
     return len(data)
 
 
+def ratio_sides(aspect_ratio: str | None) -> tuple[float, float] | None:
+    """`--aspect-ratio` `W:H` as its two positive sides; None for no ratio (None, "" or `auto`). The one reading of
+    W:H that the layout guide and an exact size's check both use; ValueError where it is not two positive numbers."""
+    if aspect_ratio in (None, "", "auto"):
+        return None
+    width_part, height_part = str(aspect_ratio).split(":")
+    width, height = float(width_part), float(height_part)
+    if not (width > 0 and height > 0):
+        raise ValueError(aspect_ratio)
+    return width, height
+
+
 @dataclass
 class GenRequest:
     """A single image generation request."""

@@ -32,6 +32,7 @@ import base64
 import binascii
 import io
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -53,6 +54,7 @@ from .base import (
     announce_api_billing,
     env_api_key,
     publish_png,
+    ratio_sides,
 )
 
 AUTH_ENV = "OPENAI_API_KEY"
@@ -155,11 +157,10 @@ def _reference(path: Path, index: int) -> tuple[str, str, bytes]:
 def check_size(size: str, aspect_ratio: str | None = None) -> tuple[int, int]:
     """`size` (`WIDTHxHEIGHT`) as (width, height), or refuse it offline, before anything is paid for: a size outside
     the documented limits, or one whose shape is not the `aspect_ratio` also given."""
-    try:
-        width_part, height_part = size.lower().split("x")
-        width, height = int(width_part), int(height_part)
-    except (AttributeError, ValueError):
-        raise SystemExit(f"openai-gen: size {size!r} is not WIDTHxHEIGHT in pixels, e.g. 3840x2160") from None
+    sides = re.fullmatch(r"(\d+)x(\d+)", size.lower()) if isinstance(size, str) else None
+    if sides is None:
+        raise SystemExit(f"openai-gen: size {size!r} is not WIDTHxHEIGHT in pixels, e.g. 3840x2160")
+    width, height = int(sides[1]), int(sides[2])
     problems = []
     if width <= 0 or height <= 0 or width % SIZE_MULTIPLE or height % SIZE_MULTIPLE:
         problems.append(f"both sides must be positive multiples of {SIZE_MULTIPLE}")
@@ -172,11 +173,12 @@ def check_size(size: str, aspect_ratio: str | None = None) -> tuple[int, int]:
                         f"(this is {max(width * height, 0):,})")
     if problems:
         raise SystemExit(f"openai-gen: size {size!r} is not a gpt-image size: " + "; ".join(problems))
-    if aspect_ratio not in (None, "", "auto"):
-        try:
-            ratio_w, ratio_h = (float(part) for part in str(aspect_ratio).split(":"))
-        except ValueError:
-            raise SystemExit(f"openai-gen: aspect ratio {aspect_ratio!r} is not W:H") from None
+    try:
+        ratio = ratio_sides(aspect_ratio)
+    except ValueError:
+        raise SystemExit(f"openai-gen: aspect ratio {aspect_ratio!r} is not W:H") from None
+    if ratio is not None:
+        ratio_w, ratio_h = ratio
         if width * ratio_h != height * ratio_w:
             raise SystemExit(f"openai-gen: size {size!r} is not aspect ratio {aspect_ratio!r}; "
                              "give one of them, or two that agree")

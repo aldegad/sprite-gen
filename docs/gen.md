@@ -47,7 +47,9 @@ user chose it**:
 - it runs when `--provider openai` names it, when it is the user's own answer
   for a default codex that cannot run ([below](#when-codex-cannot-run--ask-or-what-you-chose)),
   or when the user made it their own default: `SPRITE_GEN_DEFAULT_PROVIDER=openai`, or a
-  saved image provider (`sprite-gen defaults save --kind image --image-provider openai`);
+  saved image provider (`sprite-gen defaults save --kind image --image-provider openai`),
+  which the guided flow (`sprite-gen workflow`) reads; `gen` without `--provider` reads
+  the environment variable alone, never the saved defaults;
 - it is never the hard default, and nothing reaches it unasked. A default openai with no
   `OPENAI_API_KEY` stops naming the variable, as a named one does; it falls to no other
   provider and the codex-unavailable answer does not apply to it;
@@ -274,8 +276,10 @@ applies to edits as well). A size outside that, or one given with an `--aspect-r
 of another shape, is refused before the key is read. The layout guide is drawn in
 the size's shape. OpenAI calls sizes above `2560x1440` experimental on GPT-Image-2.5.
 A 4K picture costs more than a 1024 one: OpenAI bills image output by token
-($30 per million on gpt-image-2.5 and 2.6), and the report's `usage` says what one
-call used. Only openai takes `--size`; every other provider refuses it. New images use `POST /v1/images/generations` (JSON); attaching `--ref` uses
+($30 per million on gpt-image-2.5 and 2.6; a model can use a different number of tokens for one
+picture at the same quality), and the report's `usage` says what one
+call used. Only openai takes `--size`; every other provider, the cloud included, refuses it
+before anything is sent. New images use `POST /v1/images/generations` (JSON); attaching `--ref` uses
 `POST /v1/images/edits`, which takes **multipart/form-data** with the references as
 repeated `image[]` parts in the order given (up to 16). A reference that is not a
 readable PNG, JPEG or WebP fails before upload, and parts are named by position, not
@@ -553,6 +557,7 @@ sprite-gen gen \
   [--aspect-ratio 1:1]    # every provider but codex (ignored), e.g. 1:1 or 16:9; grok single-ref edits inherit the source ratio; openai maps it to a gpt-image size; higgsfield sends it when the model takes it; antigravity takes seven ratios
   [--quality low|medium|high|xhigh|max|auto] # billed effort; openai takes the range, grok takes auto/low/medium, higgsfield what the model declares
   [--resolution 1k|1.5k|2k]  # grok output-size tier, priced with --quality; higgsfield sends it when the model takes it
+  [--size WIDTHxHEIGHT]   # openai only: an exact size up to 3840x2160 (sides multiples of 16, ratio 1:3 to 3:1); every other provider refuses it
   [--model ID]            # grok and openai: the image model; higgsfield: a CLI job type on the login, a documented endpoint on the key; codex and antigravity: the driver model for this call
   [--layout-guide [figure]]  # attach the one-slot figure layout guide (bare flag)
   [--direction side|front|back|front_diagonal|back_diagonal [--facing right|left]] # add the engine's view sentence

@@ -92,6 +92,7 @@ from .base import (
     ask_codex_unavailable,
     codex_unavailable_question,
     print_json,
+    ratio_sides,
     verify_png,
 )
 from .antigravity_provider import AntigravityProvider
@@ -177,15 +178,13 @@ def layout_guide_size(aspect_ratio: str | None) -> tuple[int, int]:
     Only the proportions matter to the model, so the size is the ratio's own and not a
     provider's output size (codex has none to ask for).
     """
-    if aspect_ratio in (None, "", "auto"):
-        return LAYOUT_GUIDE_LONG_EDGE, LAYOUT_GUIDE_LONG_EDGE
     try:
-        width_part, height_part = str(aspect_ratio).split(":")
-        width, height = float(width_part), float(height_part)
-        if width <= 0 or height <= 0:
-            raise ValueError
+        sides = ratio_sides(aspect_ratio)
     except ValueError as exc:
         raise SystemExit(f"gen: --layout-guide cannot read aspect ratio {aspect_ratio!r}") from exc
+    if sides is None:
+        return LAYOUT_GUIDE_LONG_EDGE, LAYOUT_GUIDE_LONG_EDGE
+    width, height = sides
     scale = LAYOUT_GUIDE_LONG_EDGE / max(width, height)
     return round(width * scale), round(height * scale)
 
@@ -497,7 +496,8 @@ def generate_image(
             raise SystemExit(f"gen: --size is an exact gpt-image size, which {backend.name} cannot be asked for; "
                              f"use --provider {' or '.join(EXACT_SIZE_PROVIDERS)}, or --aspect-ratio")
         width, height = openai_provider.check_size(size, aspect_ratio)
-        shape = aspect_ratio or f"{width}:{height}"
+        if ratio_sides(aspect_ratio) is None:  # no ratio, or `auto`: the guide takes the size's shape
+            shape = f"{width}:{height}"
     if refs and facing is not None and getattr(backend, "vision", True) is False:
         # before the provider is called: the check reads the result back, and a paid image must not end in this
         raise SystemExit(f"gen: --facing with --ref checks the result's facing with a vision call, and {backend.name} "

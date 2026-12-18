@@ -151,6 +151,12 @@ def test_an_exact_size_goes_to_edits_as_well(tmp_path, api):
     ("1008x640", None, "655,360"),                  # one step under the fewest pixels
     ("3840x1264", None, "1:3 and 3:1"),             # one step past 3:1 at the longest side
     ("1000x1000", None, "multiples of 16"),
+    ("1024x1000", None, "multiples of 16"),         # the height alone off the grid
+    ("1264x3840", None, "1:3 and 3:1"),             # one step past 1:3, upright
+    ("1296x3856", None, "exceed 3840"),             # the longest side one step over, upright, pixels within 4K
+    ("3856x1296", None, "exceed 3840"),             # the same, lying down
+    ("38_40x2160", None, "WIDTHxHEIGHT"),           # digits only, as the API reads them
+    ("-16x-16", None, "WIDTHxHEIGHT"),
     ("3840x2160", "1:1", "is not aspect ratio"),    # a size and a ratio that disagree
     ("4k", None, "WIDTHxHEIGHT"),
 ])
@@ -169,10 +175,23 @@ def test_a_provider_that_cannot_take_an_exact_size_refuses_it(tmp_path, api, mon
     assert api["calls"] == []
 
 
-def test_the_layout_guide_takes_the_shape_of_an_exact_size(tmp_path, api):
-    """Without --aspect-ratio the guide is drawn in the size's own shape, not square."""
+@pytest.mark.parametrize("size", ["1:1", "16:9"])
+def test_a_bad_size_is_refused_before_the_request_is_built(tmp_path, monkeypatch, size):
+    """The size is checked where `generate_image` takes it, before the layout guide is drawn or the provider is
+    asked for anything."""
+    monkeypatch.setattr(gen.openai_provider, "_fields", lambda *a, **k: pytest.fail("the request was built"))
     work = tmp_path / "work"
-    gen.generate_image("openai", "x", tmp_path / "out.png", size="3840x2160", layout_guide="figure", workdir=work)
+    with pytest.raises(SystemExit, match="WIDTHxHEIGHT"):
+        gen.generate_image("openai", "x", tmp_path / "out.png", size=size, layout_guide="figure", workdir=work)
+    assert not (work / gen.LAYOUT_GUIDE_NAME).exists()
+
+
+@pytest.mark.parametrize("aspect_ratio", [None, "auto"])
+def test_the_layout_guide_takes_the_shape_of_an_exact_size(tmp_path, api, aspect_ratio):
+    """Without --aspect-ratio, or with `auto`, the guide is drawn in the size's own shape, not square."""
+    work = tmp_path / "work"
+    gen.generate_image("openai", "x", tmp_path / "out.png", size="3840x2160", layout_guide="figure", workdir=work,
+                       aspect_ratio=aspect_ratio)
     with Image.open(work / gen.LAYOUT_GUIDE_NAME) as guide:
         assert guide.size == gen.layout_guide_size("16:9")
 
