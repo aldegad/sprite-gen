@@ -49,7 +49,7 @@ user chose it**:
   or when the user made it their own default: `SPRITE_GEN_DEFAULT_PROVIDER=openai`, or a
   saved image provider (`sprite-gen defaults save --kind image --image-provider openai`),
   which the guided flow (`sprite-gen workflow`) reads; `gen` without `--provider` reads
-  the environment variable alone, never the saved defaults;
+  the environment variable alone, never the saved image provider;
 - it is never the hard default, and nothing reaches it unasked. A default openai with no
   `OPENAI_API_KEY` stops naming the variable, as a named one does; it falls to no other
   provider and the codex-unavailable answer does not apply to it;

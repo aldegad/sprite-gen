@@ -157,7 +157,7 @@ def _reference(path: Path, index: int) -> tuple[str, str, bytes]:
 def check_size(size: str, aspect_ratio: str | None = None) -> tuple[int, int]:
     """`size` (`WIDTHxHEIGHT`) as (width, height), or refuse it offline, before anything is paid for: a size outside
     the documented limits, or one whose shape is not the `aspect_ratio` also given."""
-    sides = re.fullmatch(r"(\d+)x(\d+)", size.lower()) if isinstance(size, str) else None
+    sides = re.fullmatch(r"([0-9]+)x([0-9]+)", size.lower()) if isinstance(size, str) else None
     if sides is None:
         raise SystemExit(f"openai-gen: size {size!r} is not WIDTHxHEIGHT in pixels, e.g. 3840x2160")
     width, height = int(sides[1]), int(sides[2])

@@ -136,6 +136,11 @@ def test_an_exact_size_up_to_4k_is_sent_as_asked(tmp_path, api, size):
     assert _body(api["calls"][0][0])["size"] == size
 
 
+def test_an_upper_case_x_is_sent_as_the_api_spells_it(tmp_path, api):
+    gen.generate_image("openai", "x", tmp_path / "out.png", size="3840X2160", quality="low")
+    assert _body(api["calls"][0][0])["size"] == "3840x2160"
+
+
 def test_an_exact_size_goes_to_edits_as_well(tmp_path, api):
     ref = tmp_path / "ref.png"
     Image.new("RGB", (8, 8), (10, 20, 30)).save(ref)
@@ -152,11 +157,16 @@ def test_an_exact_size_goes_to_edits_as_well(tmp_path, api):
     ("3840x1264", None, "1:3 and 3:1"),             # one step past 3:1 at the longest side
     ("1000x1000", None, "multiples of 16"),
     ("1024x1000", None, "multiples of 16"),         # the height alone off the grid
+    ("1000x1024", None, "multiples of 16"),         # the width alone off the grid
     ("1264x3840", None, "1:3 and 3:1"),             # one step past 1:3, upright
     ("1296x3856", None, "exceed 3840"),             # the longest side one step over, upright, pixels within 4K
     ("3856x1296", None, "exceed 3840"),             # the same, lying down
     ("38_40x2160", None, "WIDTHxHEIGHT"),           # digits only, as the API reads them
     ("-16x-16", None, "WIDTHxHEIGHT"),
+    ("3840x2160x1", None, "WIDTHxHEIGHT"),          # the whole string, not a prefix of it
+    ("３８４０x２１６０", None, "WIDTHxHEIGHT"),          # ASCII digits only, as the API reads them
+    ("3840x2160", "0:0", "is not W:H"),             # a ratio with no positive sides
+    ("3840x2160", "abc", "is not W:H"),
     ("3840x2160", "1:1", "is not aspect ratio"),    # a size and a ratio that disagree
     ("4k", None, "WIDTHxHEIGHT"),
 ])

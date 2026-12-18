@@ -151,7 +151,7 @@ delivers it as drawn: the cloud keys nothing.
 | `--ref` | one, and a still the cloud made: it is named by its job (see the receipt below) |
 | `--yes`, `--dry-run`, `--idempotency-key` | [no silent spend](#no-silent-spend) |
 | `--json` | accepted on every provider: the report on stdout is one JSON object already |
-| `--model`, `--resolution`, `--alpha-mode`, `--decontam`, `--facing-fix`, `--trim-alpha`, `--layout-guide`, `--white-check`, `--keep-session`, `--workdir` | refused by name before anything is sent: each steers the local pipeline, which the cloud does not run |
+| `--model`, `--resolution`, `--size`, `--alpha-mode`, `--decontam`, `--facing-fix`, `--trim-alpha`, `--layout-guide`, `--white-check`, `--keep-session`, `--workdir` | refused by name before anything is sent: each steers the local pipeline, which the cloud does not run |
 | `--facing`, `--handed`, `--body-plan` | refused by name before anything is sent: the still request has no field for them, and a second view sentence in the prompt would contradict the cloud's |
 
 An `--aspect-ratio` other than `1:1`, `--quality auto` and a prompt over 2000
