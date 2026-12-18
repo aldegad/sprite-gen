@@ -500,24 +500,45 @@ def reference_spill(reference: Path, key: str, clip_frames: list[Path]) -> tuple
     `SPILL_KEEP_SHADES` of them (`SpillKeep.colours`); a weaker one can not be told from the cast and is not. A key
     without a spill pass keys `small`."""
     from sprite_gen.frames.cutout import KEY_TARGETS, extract_route
-    from sprite_gen.frames.extract import material_colours
 
     kind, window, painted, facts = _reference_window(reference, key)
+    if kind in KEY_TARGETS and window is None:
+        raise SystemExit(f"video-frames: --spill reference finds no subject in {reference}")
+
+    def keyed_frame(index: int) -> Image.Image:
+        with Image.open(clip_frames[index]) as frame:
+            return extract_route(frame.convert("RGBA"), kind, measure_unrecognised=False)[0]
+
+    return _cast_keep(reference, kind, window, painted, facts, len(clip_frames), keyed_frame)
+
+
+def cast_keep(reference: Path, key: str, keyed: list[Image.Image]) -> tuple[dict[str, Any], SpillKeep | None]:
+    """`reference_spill` read on pictures keyed already, a finished loop's cells (`video-loop-spill`), in place of a
+    clip's raw frames it keys first: the same cast, from the same pale surfaces, and the same colours of the still kept."""
+    from sprite_gen.frames.cutout import KEY_TARGETS
+
+    kind, window, painted, facts = _reference_window(reference, key)
+    if kind in KEY_TARGETS and window is None:
+        raise SystemExit(f"video-loop-spill: --reference finds no subject in {reference}")
+    return _cast_keep(reference, kind, window, painted, facts, len(keyed), lambda index: keyed[index])
+
+
+def _cast_keep(reference: Path, kind: str, window: Image.Image | None, painted: tuple[int, int, int] | None,
+               facts: dict[str, Any], frames: int, keyed_frame: Callable[[int], Image.Image]) -> tuple[dict[str, Any], SpillKeep | None]:
+    from sprite_gen.frames.cutout import KEY_TARGETS, extract_route
+    from sprite_gen.frames.extract import material_colours
+
     if kind not in KEY_TARGETS:
         return {"mode": "small", "reference": str(reference), "reason": f"key {kind!r} has no spill pass"}, None
-    if window is None:
-        raise SystemExit(f"video-frames: --spill reference finds no subject in {reference}")
     still, _ = extract_route(window, kind, background_key=painted)
     rgb, tint, material, inner = _subject(still, kind)
     plain = material_colours(rgb[~material & inner])
     still_tints = _pale_tints(still, kind, plain)
-    count = min(SPILL_CLIP_SAMPLES, len(clip_frames))
-    picks = sorted({round(i * (len(clip_frames) - 1) / max(1, count - 1)) for i in range(count)})
+    count = min(SPILL_CLIP_SAMPLES, frames)
+    picks = sorted({round(i * (frames - 1) / max(1, count - 1)) for i in range(count)})
     frame_medians = []
     for index in picks:
-        with Image.open(clip_frames[index]) as frame:
-            keyed, _ = extract_route(frame.convert("RGBA"), kind, measure_unrecognised=False)
-        tints = _pale_tints(keyed, kind, plain)
+        tints = _pale_tints(keyed_frame(index), kind, plain)
         frame_medians.append(float(np.median(tints)) if tints.size else 0.0)
     still_median = float(np.median(still_tints)) if still_tints.size else 0.0
     clip_median = float(np.median(frame_medians)) if frame_medians else 0.0
