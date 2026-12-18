@@ -780,10 +780,10 @@ def test_the_provider_declares_chroma_and_no_vision():
 
 def test_higgsfield_is_a_default_only_when_the_user_names_it(monkeypatch):
     """Not the hard default, never offered by the guided flow; `SPRITE_GEN_DEFAULT_PROVIDER=higgsfield` makes it the
-    user's own default, as grok — a login-first route, unlike openai, which is never a default."""
+    user's own default, as grok — a login-first route; openai, billed per call, is one only the same way."""
     from sprite_gen.workflow.catalog import GUIDED_PROVIDERS
 
-    assert gen.HARD_DEFAULT_PROVIDER == "codex" and PROVIDER_HIGGSFIELD not in gen.EXPLICIT_ONLY_PROVIDERS
+    assert gen.HARD_DEFAULT_PROVIDER == "codex"
     assert PROVIDER_HIGGSFIELD not in GUIDED_PROVIDERS
     monkeypatch.setenv(gen.DEFAULT_PROVIDER_ENV, "higgsfield")
     assert gen.resolve_default_provider() == ("higgsfield", None)

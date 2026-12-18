@@ -517,7 +517,7 @@ def test_capabilities_offer_it_for_pictures_and_not_for_clips():
 def test_it_runs_on_a_subscription_and_is_a_default_only_when_the_user_names_it(monkeypatch):
     assert logo_mod.route_of(antigravity.AUTH_SOURCE_LOGIN) == "subscription"
     assert PROVIDER_ANTIGRAVITY in PROVIDER_LABELS and PROVIDER_ANTIGRAVITY in GUIDED_PROVIDERS
-    assert PROVIDER_ANTIGRAVITY not in gen.EXPLICIT_ONLY_PROVIDERS and gen.HARD_DEFAULT_PROVIDER == "codex"
+    assert gen.HARD_DEFAULT_PROVIDER == "codex"
     monkeypatch.setenv(gen.DEFAULT_PROVIDER_ENV, "antigravity")
     assert gen.resolve_default_provider() == ("antigravity", None)
 

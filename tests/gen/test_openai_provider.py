@@ -27,6 +27,7 @@ from sprite_gen.gen.base import GenRequest
 from sprite_gen.gen.antigravity_provider import AntigravityProvider
 from sprite_gen.gen.higgsfield_provider import HiggsfieldProvider
 from sprite_gen.workflow import access
+from sprite_gen.workflow import guide as guide_mod
 from sprite_gen.workflow.catalog import FIELDS, GUIDED_PROVIDERS, PROVIDER_LABELS, validate_choices
 
 KEY = "synthetic-secret"
@@ -123,6 +124,63 @@ def test_aspect_ratio_maps_to_a_legal_gpt_image_size():
         assert max(width, height) <= 3840, ratio
         assert 1 / 3 <= width / height <= 3, ratio
         assert 655_360 <= width * height <= 8_294_400, ratio
+        # and the size check `--size` goes through agrees with the table, shape and all
+        assert openai.check_size(size, ratio) == (width, height), ratio
+
+
+@pytest.mark.parametrize("size", ["3840x2160", "2160x3840", "2880x2880", "3840x1280", "1280x3840", "1024x640"])
+def test_an_exact_size_up_to_4k_is_sent_as_asked(tmp_path, api, size):
+    """The documented edges of a custom size, each sent: the 4K corner (8,294,400 px), the largest
+    square, both 3:1 ends at the longest side, and the smallest picture (655,360 px)."""
+    gen.generate_image("openai", "x", tmp_path / "out.png", size=size, quality="low")
+    assert _body(api["calls"][0][0])["size"] == size
+
+
+def test_an_exact_size_goes_to_edits_as_well(tmp_path, api):
+    ref = tmp_path / "ref.png"
+    Image.new("RGB", (8, 8), (10, 20, 30)).save(ref)
+    gen.generate_image("openai", "x", tmp_path / "out.png", refs=[ref], size="3840x2160")
+    request = api["calls"][0][0]
+    assert request.full_url.endswith("/v1/images/edits")
+    assert b'name="size"\r\n\r\n3840x2160\r\n' in request.data
+
+
+@pytest.mark.parametrize("size, aspect_ratio, why", [
+    ("3856x2160", None, "exceed 3840"),            # one step past the longest side
+    ("3552x2336", None, "8,294,400"),               # the nearest size over 4K's pixels (by 3,072), sides legal
+    ("1008x640", None, "655,360"),                  # one step under the fewest pixels
+    ("3840x1264", None, "1:3 and 3:1"),             # one step past 3:1 at the longest side
+    ("1000x1000", None, "multiples of 16"),
+    ("3840x2160", "1:1", "is not aspect ratio"),    # a size and a ratio that disagree
+    ("4k", None, "WIDTHxHEIGHT"),
+])
+def test_a_size_outside_the_limits_is_refused_before_anything_is_paid(tmp_path, api, size, aspect_ratio, why):
+    with pytest.raises(SystemExit, match=re.escape(why)):
+        gen.generate_image("openai", "x", tmp_path / "out.png", size=size, aspect_ratio=aspect_ratio)
+    assert api["calls"] == []
+    assert not (tmp_path / "out.png").exists()
+
+
+@pytest.mark.parametrize("provider", ["codex", "grok", "higgsfield", "antigravity"])
+def test_a_provider_that_cannot_take_an_exact_size_refuses_it(tmp_path, api, monkeypatch, provider, capsys):
+    monkeypatch.setenv("XAI_API_KEY", "synthetic-xai")
+    with pytest.raises(SystemExit, match=r"--size is an exact gpt-image size"):
+        gen.generate_image(provider, "x", tmp_path / "out.png", size="3840x2160")
+    assert api["calls"] == []
+
+
+def test_the_layout_guide_takes_the_shape_of_an_exact_size(tmp_path, api):
+    """Without --aspect-ratio the guide is drawn in the size's own shape, not square."""
+    work = tmp_path / "work"
+    gen.generate_image("openai", "x", tmp_path / "out.png", size="3840x2160", layout_guide="figure", workdir=work)
+    with Image.open(work / gen.LAYOUT_GUIDE_NAME) as guide:
+        assert guide.size == gen.layout_guide_size("16:9")
+
+
+def test_the_cli_takes_size(tmp_path, api):
+    assert gen.main(["--provider", "openai", "--prompt", "x", "--out", str(tmp_path / "cli.png"),
+                     "--size", "3840x2160", "--quality", "low"]) == 0
+    assert _body(api["calls"][0][0])["size"] == "3840x2160"
 
 
 def test_model_and_quality_overrides_are_not_second_guessed(tmp_path, api):
@@ -353,24 +411,58 @@ def test_provider_is_registered_everywhere_a_provider_must_be(api):
 # XAI_API_KEY) is tests/gen/test_grok_provider.py's.
 
 
-def test_openai_is_never_a_default_and_runs_only_when_chosen(monkeypatch, api):
-    """불변식 1: no default, no guided-flow image provider; only a choice the user made reaches it."""
+def test_openai_is_never_the_hard_default_and_runs_only_when_chosen(monkeypatch, api):
+    """불변식 1: not the hard default, not offered by the guided question; only a choice the user made reaches it."""
     assert gen.HARD_DEFAULT_PROVIDER == "codex"
-    assert gen.EXPLICIT_ONLY_PROVIDERS == ("openai",)
     monkeypatch.delenv("SPRITE_GEN_DEFAULT_PROVIDER", raising=False)
     monkeypatch.setattr(gen, "_codex_available", lambda: (True, ""))
     assert gen.resolve_default_provider() == ("codex", None)
-    # The env knob cannot stand it up either.
-    monkeypatch.setenv("SPRITE_GEN_DEFAULT_PROVIDER", "openai")
-    with pytest.raises(SystemExit, match=r"--provider openai"):
-        gen.resolve_default_provider()
-    # Not offered by the guided flow as the image provider, so it is never saved as one.
+    # Not offered by the guided question as the image provider ...
     assert "openai" not in GUIDED_PROVIDERS
-    assert "openai" not in FIELDS["image_provider"]["options"]
-    with pytest.raises(ValueError):
-        validate_choices("image", {"image_provider": "openai"})
-    # It is one of the answers to a codex that cannot run, and never the one taken unasked.
+    # ... and one of the answers to a codex that cannot run, never the one taken unasked.
     assert "openai" in gen.CODEX_UNAVAILABLE_CHOICES and gen.CODEX_UNAVAILABLE_DEFAULT == "ask"
+
+
+def test_a_user_can_make_openai_their_own_default(monkeypatch, api, tmp_path):
+    """The user's own choice (2026-12-18): the default-provider variable names it, and it is the default."""
+    monkeypatch.setenv("SPRITE_GEN_DEFAULT_PROVIDER", "openai")
+    monkeypatch.setattr(gen, "_codex_available", lambda: pytest.fail("an openai default does not read codex"))
+    assert gen.resolve_default_provider() == ("openai", None)
+    report = tmp_path / "report.json"
+    assert gen.main(["--prompt", "x", "--out", str(tmp_path / "out.png"), "--report", str(report)]) == 0
+    payload = json.loads(report.read_text(encoding="utf-8"))
+    assert payload["provider"] == "openai" and payload["provider_resolved_from"] == "SPRITE_GEN_DEFAULT_PROVIDER"
+    assert len(api["calls"]) == 1
+
+
+def test_an_openai_default_without_its_key_fails_onto_no_other_provider(monkeypatch, api, tmp_path):
+    monkeypatch.setenv("SPRITE_GEN_DEFAULT_PROVIDER", "openai")
+    monkeypatch.delenv("OPENAI_API_KEY")
+    monkeypatch.setenv(gen.CODEX_UNAVAILABLE_ENV, "grok")  # a codex answer is no answer for openai
+    monkeypatch.setattr(gen, "_codex_available", lambda: pytest.fail("no codex reading"))
+    with pytest.raises(SystemExit, match="OPENAI_API_KEY is not set"):
+        gen.main(["--prompt", "x", "--out", str(tmp_path / "out.png")])
+    assert api["calls"] == []
+    assert not (tmp_path / "out.png").exists()
+
+
+def test_openai_is_choosable_and_savable_but_not_offered(monkeypatch, tmp_path):
+    """The user may give or save openai as the image provider; the guided question still offers only
+    the subscription routes, and a chosen openai still asks the billing question."""
+    monkeypatch.setenv("SPRITE_GEN_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
+    assert validate_choices("image", {"image_provider": "openai"}) == {"image_provider": "openai"}
+    assert "openai" in FIELDS["image_provider"]["options"]
+    asked = guide_mod.guide("image")
+    provider_question = next(q for q in asked["questions"] if q["field"] == "image_provider")
+    assert list(provider_question["options"]) == list(GUIDED_PROVIDERS) and "offered" not in provider_question
+    assert {state["provider"] for state in asked["access"]} == set(GUIDED_PROVIDERS)  # openai is not probed unasked
+    from sprite_gen.workflow import preferences
+    preferences.save_settings("image", {"image_provider": "openai"}, expected_revision="missing")
+    chosen = guide_mod.guide("image")
+    assert chosen["selected"]["image_provider"] == "openai" and chosen["sources"]["image_provider"] == "saved"
+    assert any(q["field"] == "confirm_api_billing" for q in chosen["questions"])
+    assert chosen["status"] == "needs-input"
 
 
 @pytest.mark.parametrize("configured", [None, "codex"])

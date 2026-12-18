@@ -44,12 +44,17 @@ have, and where an interactive ChatGPT login cannot exist — and every call is
 billed against that key. So it is registered, documented, and runs **only when the
 user chose it**:
 
-- it runs when `--provider openai` names it, or when it is the user's own answer
-  for a default codex that cannot run ([below](#when-codex-cannot-run--ask-or-what-you-chose));
-- it is never a default: `SPRITE_GEN_DEFAULT_PROVIDER=openai` is **refused**, not
-  honoured, and nothing reaches it unasked;
-- the guided flow (`sprite-gen workflow`) never offers it as the image provider; it
-  offers it once, as one answer to "codex cannot run here — what now?", billing named;
+- it runs when `--provider openai` names it, when it is the user's own answer
+  for a default codex that cannot run ([below](#when-codex-cannot-run--ask-or-what-you-chose)),
+  or when the user made it their own default: `SPRITE_GEN_DEFAULT_PROVIDER=openai`, or a
+  saved image provider (`sprite-gen defaults save --kind image --image-provider openai`);
+- it is never the hard default, and nothing reaches it unasked. A default openai with no
+  `OPENAI_API_KEY` stops naming the variable, as a named one does; it falls to no other
+  provider and the codex-unavailable answer does not apply to it;
+- the guided flow's question (`sprite-gen workflow`) never offers it as the image
+  provider; a user who gives it to the guide or has saved it is still asked the billing
+  question each time, and the guide offers it once, as one answer to "codex cannot run
+  here — what now?", billing named;
 - having `OPENAI_API_KEY` in the environment changes no route by itself;
 - every call it does make prints one stderr line naming the charge *before* the
   request leaves.
@@ -69,7 +74,7 @@ saved (`sprite-gen defaults save --kind image --image-provider antigravity`,
 `--provider` is **optional**. When omitted, the backend is resolved by a fixed
 precedence:
 
-1. **`SPRITE_GEN_DEFAULT_PROVIDER`** env var (`codex`, `grok`, `higgsfield` or `antigravity`) — the user override.
+1. **`SPRITE_GEN_DEFAULT_PROVIDER`** env var (`codex`, `grok`, `openai`, `higgsfield` or `antigravity`) — the user override.
    An unknown value fails loud.
 2. **`codex`** — the hard default (GPT `image_gen`).
 
@@ -257,7 +262,20 @@ a refusal OpenAI documents as a request not taken is sent again, nothing else is
 nothing routes here on its own.
 
 The default model is `gpt-image-2.5-flare`; `--model` selects another gpt-image
-model. New images use `POST /v1/images/generations` (JSON); attaching `--ref` uses
+model.
+
+**Size.** `--aspect-ratio` picks one of the fixed sizes in `openai_provider.SIZES`
+(`1:1` is `1024x1024`, `16:9` is `1536x864`, the longest side 1536). `--size
+WIDTHxHEIGHT` asks for an exact size instead, and is the way to 4K: both sides
+multiples of 16, neither over 3840, the ratio within 1:3 to 3:1, and 655,360 to
+8,294,400 pixels, so `3840x2160` and `2160x3840` are the largest
+(`openai_provider.check_size`, from OpenAI's image-generation guide, 2026-12-18; it
+applies to edits as well). A size outside that, or one given with an `--aspect-ratio`
+of another shape, is refused before the key is read. The layout guide is drawn in
+the size's shape. OpenAI calls sizes above `2560x1440` experimental on GPT-Image-2.5.
+A 4K picture costs more than a 1024 one: OpenAI bills image output by token
+($30 per million on gpt-image-2.5 and 2.6), and the report's `usage` says what one
+call used. Only openai takes `--size`; every other provider refuses it. New images use `POST /v1/images/generations` (JSON); attaching `--ref` uses
 `POST /v1/images/edits`, which takes **multipart/form-data** with the references as
 repeated `image[]` parts in the order given (up to 16). A reference that is not a
 readable PNG, JPEG or WebP fails before upload, and parts are named by position, not

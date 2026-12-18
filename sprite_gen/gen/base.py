@@ -311,6 +311,9 @@ class GenRequest:
     # (grok: `1k`); a provider that cannot size its output this way is an error,
     # not a downgrade.
     resolution: str | None = None
+    # An exact output size, `WIDTHxHEIGHT` in pixels. None = sized from `aspect_ratio`. Only openai takes one
+    # (`gen.EXACT_SIZE_PROVIDERS`); its limits are `openai_provider.check_size`'s.
+    size: str | None = None
     # Ask the model for a genuinely transparent background (alpha channel). Only
     # legal for a provider whose `transparency` is `native`; the orchestrator gates
     # it and the provider carries the request into its transport prompt.

@@ -22,15 +22,18 @@ PROVIDER_LABELS = {
     PROVIDER_HIGGSFIELD: "힉스필드 (CLI 구독, 없으면 API 키 호출당 과금)",
     PROVIDER_ANTIGRAVITY: "안티그래비티 (agy CLI 로그인)",
 }
-# Subscription-first (수홍 2026-09-20): the guided flow offers only the routes
-# that run on a subscription the user already pays for as the image provider.
-# `openai` spends metered API credit per call, so it is never offered there; the
-# one place it is a choice is the answer for a codex that cannot run (below).
+# Subscription-first (수홍 2026-09-20): the guided flow's question offers only the
+# routes that run on a subscription the user already pays for as the image provider.
+# `openai` spends metered API credit per call, so it is never offered there. A user
+# may still choose it as their image provider — given to the guide or saved
+# (`defaults save --image-provider openai`, 2026-12-18) — and it is one answer for a
+# codex that cannot run (below). Chosen, the guide still asks the billing question.
 GUIDED_PROVIDERS = (PROVIDER_CODEX, PROVIDER_GROK, PROVIDER_ANTIGRAVITY)
+CHOOSABLE_PROVIDERS = (*GUIDED_PROVIDERS, PROVIDER_OPENAI)
 _unlabelled = [provider for provider in PROVIDERS if provider not in PROVIDER_LABELS]
 if _unlabelled:
     raise RuntimeError(f"workflow catalog: no label for provider(s) {', '.join(_unlabelled)}")
-_unregistered = [provider for provider in GUIDED_PROVIDERS if provider not in PROVIDERS]
+_unregistered = [provider for provider in CHOOSABLE_PROVIDERS if provider not in PROVIDERS]
 if _unregistered:
     raise RuntimeError(f"workflow catalog: guided provider(s) not registered: {', '.join(_unregistered)}")
 
@@ -38,7 +41,9 @@ if _unregistered:
 SPRITE, IMAGE = "sprite", "image"
 IMAGE_PROVIDER, MOTION_METHOD, CURATION = "image_provider", "motion_method", "curation"
 FIELDS = {
-    IMAGE_PROVIDER: {"options": {provider: PROVIDER_LABELS[provider] for provider in GUIDED_PROVIDERS},
+    # `options` is what may be chosen and saved; `offered`, what the question puts in front of the user.
+    IMAGE_PROVIDER: {"options": {provider: PROVIDER_LABELS[provider] for provider in CHOOSABLE_PROVIDERS},
+                     "offered": GUIDED_PROVIDERS,
                      "question": "이미지를 지피티, 그록, 안티그래비티 중 무엇으로 만들까요?"},
     MOTION_METHOD: {"options": {k: v["label"] for k, v in MOTION_METHODS.items()},
                     "question": "동작을 그록 영상으로 만들까요, 지피티 이미지 스프라이트로 만들까요?"},
