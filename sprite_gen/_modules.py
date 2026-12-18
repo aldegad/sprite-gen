@@ -29,6 +29,7 @@ MODULE_DOMAIN = {
     'canvas': 'video',
     'frames': 'video',
     'loop': 'video',
+    'loop_spill': 'video',
     'batch': 'video',
     'align': 'video',
     'follow': 'video',

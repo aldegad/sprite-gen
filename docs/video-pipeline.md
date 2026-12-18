@@ -427,6 +427,25 @@ The report's `spill` under `reference` carries `cast_tint`, `clip_pale_tint`, `s
 | The despill | the `full` pass of `remove_chroma_background`; new: `spill_keep` (`extract.SpillKeep`), the colours its candidates leave out and the most tint it takes off |
 | Which colours the still owns, which it shows plain | new `extract.material_colours`: no earlier function turned pixels into a colour set |
 
+### A finished loop — `video-loop-spill`
+
+A loop already cut from frames keyed `small` or `full` still carries the cast, and cutting it again from the clip would cut it again: a walk's or run's first cut is searched (`--anchor motion-auto`, a size hold), a fixed cut of the same frames is placed otherwise, and an idle or a strike is cut by its own rule. `video-loop-spill --loop-dir <where video-loop wrote it> --name <its name> --reference <the still> --key magenta|green --out-dir <new>` takes the cast off the loop as it is:
+
+- the judgment is `reference`'s, read on the loop's cells instead of eight raw frames of the clip (`frames.cast_keep`; `frames.reference_spill` keys the frames first and reads them the same way, `_cast_keep`);
+- the pass is the matte's own last pass (`extract.trapped_spill`, taken out of `remove_chroma_background` as it was), on each cell, whose keyed-out pixels are its transparent ones;
+- only colours change: every alpha, every transparent pixel, each cell's place and the strip's size are the loop's; the WebP shows the new cells where the old one showed the old (read off the loop's WebP, lossless and exact; a run of one cell is one frame of its whole time), with the same delays and loop count, and the GIF as many frames at the same delays;
+- the sidecar keeps every key, its cell record (`loop.CELL_RECORD`) bound to the new strip, and records what was done under `spill` (the judgment and `from_strip_sha256`). The loop's `cycle/` and `cycle.source/` are not written: an alignment of a set starts from those, and recolouring a set's directions is not this verb's.
+
+On the synthetic scenarios above at a strip's scale (0.75), the cast left is within a few points of `--spill reference` keyed from the clip, the read cast within 0.5, and a loop with no cast keeps its colours; a strip's soft edge, already blended at its scale, keeps a little more cast than the frames keyed at full size. Its limits are `reference`'s, above. A WebP that is not the strip's cells as `video-loop` wrote them is refused, as is `--out-dir` over the loop it reads.
+
+| Question | Answered by |
+|---|---|
+| How much cast, and which of the still's key colours to keep | `frames._cast_keep`, the body of `reference_spill`, now read on keyed pictures by `cast_keep` as well |
+| The despill | `extract.trapped_spill`: the `full` pass with `spill_keep`, taken out of `remove_chroma_background` unchanged (its byte-identity tests pass) |
+| The strip's cells | `loop.Strip` `w`, `h`, `frames`, as `video-loop` crops them |
+| Writing and checking the GIF and WebP | `gif_utils.save_clean_gif`, `loop.write_webp`, `loop.verify_animation`, `loop.shown_runs`, `effect.on_black`, as `video-loop` calls them |
+| New | which cell each WebP frame is (`loop_spill._shown`): no earlier function read a loop's animation back into its cells |
+
 `video-set` passes `--spill auto` with each item's `canvas.png` as the reference (override
 with `--spill small|full|reference`), so a green-free character loses the reflections while a
 character that *is* green keeps its colour. Tiny accents or dark, edge-only material can fall below that reference test; use `--spill small` when preserving those is essential.
