@@ -2,7 +2,7 @@
 
 All notable public changes to `sprite-gen` are recorded here. Versions track the `version:` field in `SKILL.md` and `pyproject.toml`.
 
-## Unreleased - `video-frames --spill reference` takes off the background-colour cast a video model laid over the subject, against the still it was made from, and `video-loop-spill` takes it off a finished loop, its colours alone
+## v4.6.0 - `video-frames --spill reference` takes off the background-colour cast a video model laid over the subject, against the still it was made from, and `video-loop-spill` takes it off a finished loop, its colours alone
 
 **Upgrading from 4.5.0: every output is unchanged unless you ask for the new choice: `--spill auto` (the default) keys byte for byte as before. `--spill` takes a new choice, `reference`, used only where it is asked for; `video-loop-spill` is a new command and changes nothing it is not run on. No new dependency.**
 
