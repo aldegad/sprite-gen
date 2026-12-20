@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 from bisect import bisect_left
+from dataclasses import dataclass
 from pathlib import Path
 from statistics import median
 from typing import Any
@@ -634,20 +635,161 @@ def key_material_pixels(image: Image.Image, chroma_key: tuple[int, int, int],
     `ignore_fringe` discounts dark pixels in that band beside transparency;
     bright key-coloured accents remain material evidence. The denominator stays
     total subject area."""
+    material, opaque = key_material_mask(image, chroma_key, min_tint, require_hue=require_hue,
+                                         ignore_fringe=ignore_fringe)
+    return int(material.sum()), int(opaque.sum())
+
+
+def key_material_mask(image: Image.Image, chroma_key: tuple[int, int, int],
+                      min_tint: float = _SPILL_MIN_TINT, *, require_hue: bool = False,
+                      ignore_fringe: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    """The pixels `key_material_pixels` counts, and the opaque pixels, as (H, W) masks: the one
+    reading of key material, which `video-frames --spill auto` also takes the still's own
+    key-coloured colours from (`material_colours`)."""
     keyed_channels, unkeyed_channels = _key_channel_split(chroma_key)
     data = np.asarray(image.convert("RGBA")).astype(np.int32)
     opaque = data[..., 3] > 0
     if not keyed_channels:
-        return 0, int(opaque.sum())
+        return np.zeros_like(opaque), opaque
     field = _key_excess_field if require_hue else _key_tint_field
     tint = field(data[..., :3], keyed_channels, unkeyed_channels)
     # Discount only dark outline contamination in the matte's unmix band.
     # A bright green/magenta accent is material even when it is thin or on an edge.
-    fringe = ~opaque
-    for _ in range(ignore_fringe):
-        fringe = _grow_chebyshev(fringe)
-    dark_fringe = fringe & (data[..., :3].max(axis=-1) < _KEY_CHANNEL_DARK)
-    return int((opaque & ~dark_fringe & (tint > min_tint)).sum()), int(opaque.sum())
+    dark_fringe = edge_band(opaque, ignore_fringe) & (data[..., :3].max(axis=-1) < _KEY_CHANNEL_DARK)
+    return opaque & ~dark_fringe & (tint > min_tint), opaque
+
+
+def edge_band(opaque: np.ndarray, reach: int) -> np.ndarray:
+    """The pixels within `reach` (Chebyshev) of a pixel that is not opaque, transparency itself included: the band
+    the matte's unmix reaches, where a pixel is a blend of the key with the subject."""
+    band = ~opaque
+    for _ in range(reach):
+        band = _grow_chebyshev(band)
+    return band
+
+
+# The colours a still owns as key material, as a set of RGB bins `MATERIAL_BIN` wide each way
+# (`material_colours`). A clip renders the same material a little differently from the still
+# (its light, the codec's chroma), so the set also holds every bin beside one the still filled.
+MATERIAL_BIN = 8
+_MATERIAL_BINS = 256 // MATERIAL_BIN
+
+
+def material_colours(rgb: np.ndarray) -> np.ndarray:
+    """The colour set of `rgb` (N, 3): a (32, 32, 32) bool table of the bins they fall in, and
+    the bins beside those (one bin each way on every channel, corners included)."""
+    filled = np.zeros((_MATERIAL_BINS + 2,) * 3, dtype=bool)
+    bins = np.asarray(rgb, dtype=np.int32).reshape(-1, 3) // MATERIAL_BIN + 1
+    filled[bins[:, 0], bins[:, 1], bins[:, 2]] = True
+    near = np.zeros((_MATERIAL_BINS,) * 3, dtype=bool)
+    for dr in (0, 1, 2):
+        for dg in (0, 1, 2):
+            for db in (0, 1, 2):
+                near |= filled[dr:dr + _MATERIAL_BINS, dg:dg + _MATERIAL_BINS, db:db + _MATERIAL_BINS]
+    return near
+
+
+def in_material_colours(rgb: np.ndarray, colours: np.ndarray) -> np.ndarray:
+    """Which pixels of `rgb` (..., 3) fall in the colour set `colours` (`material_colours`)."""
+    bins = np.asarray(rgb, dtype=np.int32) // MATERIAL_BIN
+    return colours[bins[..., 0], bins[..., 1], bins[..., 2]]
+
+
+@dataclass(frozen=True)
+class SpillKeep:
+    """What the spill pass keeps under `video-frames --spill reference`: the key colours of the reference still it
+    leaves alone (`colours`, a `material_colours` set), and of every other key-tinted pixel's tint all but `amount`,
+    the cast the video model laid over the subject (`key_tint_score` units). A colour of the subject's that the cast
+    tinted with the rest gets its own colour back; a plain surface it tinted, whose tint is the cast, comes back
+    plain."""
+
+    colours: np.ndarray
+    amount: float
+
+
+def trapped_spill(data: np.ndarray, keyed_mask: np.ndarray, chroma_key: tuple[int, int, int],
+                  painted_key: tuple[int, int, int], *, fringe_delta: float, spill_max_fraction: float,
+                  spill_min_tint: float, spill_require_hue: bool = False, spill_keep: "SpillKeep | None" = None) -> None:
+    """The trapped-spill pass of `remove_chroma_background`, on `data` (an (H, W, 4) uint8 RGBA array, changed in
+    place) whose `keyed_mask` pixels are the keyed-out background: the one pass a keyed picture's colours go through,
+    whether the matte runs before it or the picture was keyed already (`video-loop-spill`, a finished loop's cells,
+    whose keyed-out pixels are its transparent ones).
+
+    Trapped-spill despill — generators paint key-colored spill *inside* the
+    subject (a green streak buried in crimson hair, key reflections between
+    strands) too far from any keyed pixel for depth-based treatment to
+    reach. Among the still-tinted pixels left after the passes above, a
+    small connected cluster is spill; a large one is intentional key-tinted
+    material (the hot-pink seed packet) and stays untouched. Spill keeps its
+    alpha — it sits inside opaque subject, so this is color correction, not
+    coverage: partial alpha here would punch pinholes through the sprite.
+    """
+    height, width = data.shape[:2]
+    keyed_channels, unkeyed_channels = _key_channel_split(chroma_key)
+    key_tint = key_tint_score(painted_key, chroma_key)
+    if not (key_tint > 0 and keyed_mask.any() and spill_max_fraction > 0):
+        return
+    subject_count = int(np.count_nonzero(~keyed_mask))
+    spill_limit = max(32, round(subject_count * spill_max_fraction))
+    # Re-scored on the *current* colors: the unmix pass above rewrote part of
+    # the image, and a pixel it despilled is no longer a spill candidate.
+    spill_field = _key_excess_field if spill_require_hue else _key_tint_field
+    current_tint = spill_field(data[..., :3].astype(np.int32), keyed_channels, unkeyed_channels)
+    # Candidacy and acceptance read the same bar: a cluster can never be accepted
+    # below `spill_min_tint`, so admitting only pixels at or above `fringe_delta`
+    # would silently keep the lowered bar from reaching anything when it is the
+    # smaller of the two.
+    candidate_tint = min(fringe_delta, spill_min_tint)
+    candidate_mask = (data[..., 3] != 0) & (current_tint >= candidate_tint)
+    if spill_keep is not None:
+        # A colour the still owns as key material is the subject's, not spill (`material_colours`).
+        candidate_mask &= ~in_material_colours(data[..., :3], spill_keep.colours)
+    candidates = np.flatnonzero(candidate_mask.reshape(-1))
+    tints_left: dict[int, float] = dict(
+        zip(candidates.tolist(), current_tint.reshape(-1)[candidates].tolist())
+    )
+    visited: set[int] = set()
+    for start in tints_left:
+        if start in visited:
+            continue
+        stack = [start]
+        visited.add(start)
+        cluster = []
+        while stack:
+            index = stack.pop()
+            cluster.append(index)
+            x = index % width
+            y = index // width
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    if 0 <= x + dx < width and 0 <= y + dy < height:
+                        neighbor = (y + dy) * width + (x + dx)
+                        if neighbor in tints_left and neighbor not in visited:
+                            visited.add(neighbor)
+                            stack.append(neighbor)
+        if len(cluster) > spill_limit:
+            continue
+        if max(tints_left[index] for index in cluster) <= spill_min_tint:
+            continue
+        for index in cluster:
+            x = index % width
+            y = index // width
+            red, green, blue, alpha = (int(value) for value in data[y, x])
+            color = (red, green, blue)
+            # Hue excess decides *whether* this is spill. It is nonlinear
+            # and cannot estimate a blend fraction: G-max(R,B) drives G
+            # to the larger channel, turning a slight blue bias into cyan.
+            # Use the linear tint axis for unmixing and bound the gain on
+            # the remaining chroma when treating opaque full-spill pixels.
+            tint = key_tint_score(color, chroma_key) if spill_require_hue else tints_left[index]
+            if spill_keep is not None:
+                tint = min(tint, spill_keep.amount)  # the cast, and no more: what is left is the subject's
+            coverage, despilled = despill_color(
+                color, painted_key, key_tint, tint,
+                chroma_groups=(keyed_channels, unkeyed_channels) if spill_require_hue else None,
+            )
+            if coverage > 0:
+                data[y, x] = (*despilled, alpha)
 
 
 def remove_chroma_background(
@@ -661,6 +803,7 @@ def remove_chroma_background(
     spill_max_fraction: float = 0.005,
     spill_min_tint: float = _SPILL_MIN_TINT,
     spill_require_hue: bool = False,
+    spill_keep: SpillKeep | None = None,
     background_key: tuple[int, int, int] | None = None,
     decontam: str = OFF,
     decontam_fit: str = "still",
@@ -671,6 +814,9 @@ def remove_chroma_background(
     decontam_not_subject: np.ndarray | None = None,
 ) -> Image.Image:
     """Key `chroma_key` out of `image` (hard cut + soft-alpha fringe unmix + trapped-spill despill).
+
+    `spill_keep` (`SpillKeep`): the colours the spill pass leaves alone, and the most tint it takes off any other
+    pixel; None (the default) leaves every tinted pixel a candidate, its whole tint taken off.
 
     `background_key`: the background colour as actually painted. None (the
     default) detects it from the borders with `detect_background_key_rgb`, at this
@@ -782,72 +928,8 @@ def remove_chroma_background(
             # Both premises are asserted in tests/test_chroma_rcb_byte_identity.py.
             data[y, x] = (out_red, out_green, out_blue, min(255, out_alpha))
 
-    # Trapped-spill despill — generators paint key-colored spill *inside* the
-    # subject (a green streak buried in crimson hair, key reflections between
-    # strands) too far from any keyed pixel for depth-based treatment to
-    # reach. Among the still-tinted pixels left after the passes above, a
-    # small connected cluster is spill; a large one is intentional key-tinted
-    # material (the hot-pink seed packet) and stays untouched. Spill keeps its
-    # alpha — it sits inside opaque subject, so this is color correction, not
-    # coverage: partial alpha here would punch pinholes through the sprite.
-    if key_tint > 0 and keyed_mask.any() and spill_max_fraction > 0:
-        subject_count = int(np.count_nonzero(~keyed_mask))
-        spill_limit = max(32, round(subject_count * spill_max_fraction))
-        # Re-scored on the *current* colors: the unmix pass above rewrote part of
-        # the image, and a pixel it despilled is no longer a spill candidate.
-        spill_field = _key_excess_field if spill_require_hue else _key_tint_field
-        current_tint = spill_field(data[..., :3].astype(np.int32), keyed_channels, unkeyed_channels)
-        # Candidacy and acceptance read the same bar: a cluster can never be accepted
-        # below `spill_min_tint`, so admitting only pixels at or above `fringe_delta`
-        # would silently keep the lowered bar from reaching anything when it is the
-        # smaller of the two.
-        candidate_tint = min(fringe_delta, spill_min_tint)
-        candidates = np.flatnonzero(
-            ((data[..., 3] != 0) & (current_tint >= candidate_tint)).reshape(-1)
-        )
-        tints_left: dict[int, float] = dict(
-            zip(candidates.tolist(), current_tint.reshape(-1)[candidates].tolist())
-        )
-        visited: set[int] = set()
-        for start in tints_left:
-            if start in visited:
-                continue
-            stack = [start]
-            visited.add(start)
-            cluster = []
-            while stack:
-                index = stack.pop()
-                cluster.append(index)
-                x = index % width
-                y = index // width
-                for dy in (-1, 0, 1):
-                    for dx in (-1, 0, 1):
-                        if 0 <= x + dx < width and 0 <= y + dy < height:
-                            neighbor = (y + dy) * width + (x + dx)
-                            if neighbor in tints_left and neighbor not in visited:
-                                visited.add(neighbor)
-                                stack.append(neighbor)
-            if len(cluster) > spill_limit:
-                continue
-            if max(tints_left[index] for index in cluster) <= spill_min_tint:
-                continue
-            for index in cluster:
-                x = index % width
-                y = index // width
-                red, green, blue, alpha = (int(value) for value in data[y, x])
-                color = (red, green, blue)
-                # Hue excess decides *whether* this is spill. It is nonlinear
-                # and cannot estimate a blend fraction: G-max(R,B) drives G
-                # to the larger channel, turning a slight blue bias into cyan.
-                # Use the linear tint axis for unmixing and bound the gain on
-                # the remaining chroma when treating opaque full-spill pixels.
-                coverage, despilled = despill_color(
-                    color, painted_key, key_tint,
-                    key_tint_score(color, chroma_key) if spill_require_hue else tints_left[index],
-                    chroma_groups=(keyed_channels, unkeyed_channels) if spill_require_hue else None,
-                )
-                if coverage > 0:
-                    data[y, x] = (*despilled, alpha)
+    trapped_spill(data, keyed_mask, chroma_key, painted_key, fringe_delta=fringe_delta, spill_max_fraction=spill_max_fraction,
+                  spill_min_tint=spill_min_tint, spill_require_hue=spill_require_hue, spill_keep=spill_keep)
     if decontam != OFF:
         data, stats = decontam_module.decontaminate(source_rgb, data, keyed_mask, chroma_key, fit=decontam_fit,
                                                     alpha_depth=unmix_reach, palette=decontam_palette, mode=decontam,

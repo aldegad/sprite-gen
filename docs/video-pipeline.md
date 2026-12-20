@@ -392,10 +392,63 @@ The still the clip was made from settles it. `video-frames --spill` takes:
 |---|---|
 | `small` (default) | only small key-tinted clusters — the still pipeline's rule, byte-identical output |
 | `full` | key-tinted clusters of any size, including faint tints (colour only: alpha is unchanged) |
-| `auto` | keys `--reference` (the still) with the same matte and counts its interior key-hued pixels at the same threshold used by `full`; a share ≤ 0.5 % means the still has no key-coloured material of its own → `full`, otherwise `small` |
+| `auto` | keys `--reference` (the still) with the same matte and counts its interior key-hued pixels at the same threshold used by `full`; a share ≤ 0.5 % means the still has no key-coloured material of its own → `full`; otherwise `small` |
+| `reference` (asked for, needs `--reference`) | the background-colour cast a video model laid over the subject taken off: each pixel loses at most the cast's tint; the still's strong key colours are kept |
+
+**A cast over the subject — `--spill reference`** (2026-12-18). A video model on a key can lay the key colour over the whole subject: a white shirt and grey trousers come back pink and plum, and a badge or purple hair the still owns takes the same tint. Where the still owns some key colour (a share over 0.5 %), `auto` is `small`, which leaves a key-tinted cluster of any size alone, so the cast stays. Whether a pale key-ward colour is the model's cast or the subject's own (a pastel dress, a pink cloak the still did not show, a coloured light the clip adds) can not be told from pixels alone: two rounds of synthetic counterexamples showed every pixel rule erasing a sound character's colour somewhere. So `auto` never picks `reference`. It is asked for by whoever sees the cast on the result next to the still: an agent that looks at both, or a person. `auto`'s output is byte for byte what it was.
+
+`reference` reads the cast as a shift (`frames.reference_spill`). The still's pale surfaces are pixels inside the subject (past the matte's unmix band, `extract.edge_band`) whose key tint is at most `SPILL_CAST_MAX_FRACTION` (0.35) of the key's own and whose colour, with that tint taken off as `full` takes it (`extract.despill_color`), is one of the still's plain colours (RGB bins 8 wide and the bins beside them, `extract.material_colours`; plain = inside the subject and not key material). The same surfaces are read on eight frames spread over the clip (`SPILL_CLIP_SAMPLES`, keyed as `key_frames` keys them). The cast's tint (`extract.SpillKeep.amount`) is the median of the frames' median tints less the still's median: a pale dress the still owns is on both sides, so its own tint is not read as cast. The pass is `full`'s despill over every key-tinted pixel, each losing at most that tint. The still's key colours at least `SPILL_KEEP_OVER_CAST` (1.5) times the cast, in every shade from 0.8 to 1.2 of them (`SPILL_KEEP_SHADES`; a clip lights a colour a little darker or brighter), are left as they are (`SpillKeep.colours`).
+
+What it does, on the synthetic characters of `tests/video/test_spill_clip_over_still.py` (256 px, H.264 CRF 16):
+
+- a white shirt and grey trousers under a cast come back plain; a badge or purple hair tinted with them comes back near its own colour;
+- a pastel dress with a white apron under a cast: the apron comes back white, the dress near its own colour, a few levels paler or with a little cast left;
+- a strong colour the clip lights darker (purple hair at 0.88) keeps its colour where the cast does not reach it;
+- asked for on a clip with no cast (a wrong call), the shift is small and every part keys within a few levels of `small`.
+
+Its limits, written for whoever asks for it:
+
+- a pale key-ward colour the clip adds of its own, not in the still (a pink cloak that turns to the front, a pink or green light over the scene), is read as cast and taken off. Ask for `reference` only where the still shows that surface without the colour;
+- a pale key colour the still owns that is weaker than 1.5 times the cast (a pale pink ribbon) is not kept and fades with the cast;
+- a strong colour of the still's (at least 1.5 times the cast) keeps the cast where it lies on it;
+- patches tinted more than the median cast keep the difference faintly (an uneven cast leaves spots); a cast stronger than 0.35 of the key is a colour and is not taken off;
+- a white the cast tinted comes back white, or cream where the tint's red-blue difference stays, as under `full`;
+- a clip whose cast comes in on fewer than half of the frames read is read as having none.
+
+The report's `spill` under `reference` carries `cast_tint`, `clip_pale_tint`, `still_pale_tint`, `frame_pale_tints`, `frames_read` and `kept_bins`. The read costs eight keyings and the despill of each distinct pale colour.
+
+| Question | Answered by |
+|---|---|
+| Is this key material? (still and clip) | `extract.key_material_mask` at `SPILL_FULL_MIN_TINT`, hue required, dark fringe ignored: the reading `key_material_pixels` already gave, as a mask |
+| The band where a pixel is a key blend | `extract.edge_band`, taken out of `key_material_mask` and shared |
+| Keying a clip frame for the reading | `cutout.extract_route`, as `key_frames` keys it |
+| How strong a blend toward the key is | `extract._key_tint_field` / `key_tint_score`, the despill's own tint axis |
+| A colour with its tint off | `extract.despill_color` with the key's channel groups, as the `full` pass calls it |
+| The despill | the `full` pass of `remove_chroma_background`; new: `spill_keep` (`extract.SpillKeep`), the colours its candidates leave out and the most tint it takes off |
+| Which colours the still owns, which it shows plain | new `extract.material_colours`: no earlier function turned pixels into a colour set |
+
+### A finished loop — `video-loop-spill`
+
+A loop already cut from frames keyed `small` or `full` still carries the cast, and cutting it again from the clip would cut it again: a walk's or run's first cut is searched (`--anchor motion-auto`, a size hold), a fixed cut of the same frames is placed otherwise, and an idle or a strike is cut by its own rule. `video-loop-spill --loop-dir <where video-loop wrote it> --name <its name> --reference <the still> --key magenta|green --out-dir <new>` takes the cast off the loop as it is:
+
+- the judgment is `reference`'s, read on the loop's cells instead of eight raw frames of the clip (`frames.cast_keep`; `frames.reference_spill` keys the frames first and reads them the same way, `_cast_keep`);
+- the pass is the matte's own last pass (`extract.trapped_spill`, taken out of `remove_chroma_background` as it was), on each cell, whose keyed-out pixels are its transparent ones;
+- only colours change: every alpha, every transparent pixel, each cell's place and the strip's size are the loop's; the WebP shows the new cells where the old one showed the old (read off the loop's WebP, lossless and exact; a run of one cell is one frame of its whole time), with the same delays and loop count, and the GIF as many frames at the same delays;
+- the sidecar keeps every key, its cell record (`loop.CELL_RECORD`) bound to the new strip, and records what was done under `spill` (the judgment and `from_strip_sha256`). The loop's `cycle/` and `cycle.source/` are not written: an alignment of a set starts from those, and recolouring a set's directions is not this verb's.
+- where the pass changes no pixel (`changed_px` 0 in the report), the strip, its sidecar, the GIF and the WebP are published as they were, byte for byte, not encoded again.
+
+On the synthetic characters of `tests/video/test_loop_spill.py`, the cast read off the loop is within 3 levels of the one `--spill reference` reads off its clip, 95 % of its opaque pixels come within 8 levels of that cut keyed from the clip with `--spill reference`, with the same alpha, and fewer than 8 % stay over 20 levels key-ward where over half were; asked for on a loop with no cast, the read cast is under 5 and 99 % of its colours stay within 8 levels. A strip's soft edge, already blended at its scale, can keep a little more cast than frames keyed at full size. Its limits are `reference`'s, above. A WebP that is not the strip's cells as `video-loop` wrote them is refused, as is `--out-dir` over the loop it reads, and a still, strip, sidecar or WebP it cannot read (a PNG whose chunk checksum breaks too) is refused in the verb's own words, not a traceback. The GIF is written new, never read.
+
+| Question | Answered by |
+|---|---|
+| How much cast, and which of the still's key colours to keep | `frames._cast_keep`, the body of `reference_spill`, now read on keyed pictures by `cast_keep` as well |
+| The despill | `extract.trapped_spill`: the `full` pass with `spill_keep`, taken out of `remove_chroma_background` unchanged (its byte-identity tests pass) |
+| The strip's cells | `loop.Strip` `w`, `h`, `frames`, as `video-loop` crops them |
+| Writing and checking the GIF and WebP | `gif_utils.save_clean_gif`, `loop.write_webp`, `loop.verify_animation`, `loop.shown_runs`, `effect.on_black`, as `video-loop` calls them |
+| New | which cell each WebP frame is (`loop_spill._shown`): no earlier function read a loop's animation back into its cells |
 
 `video-set` passes `--spill auto` with each item's `canvas.png` as the reference (override
-with `--spill small|full`), so a green-free character loses the reflections while a
+with `--spill small|full|reference`), so a green-free character loses the reflections while a
 character that *is* green keeps its colour. Tiny accents or dark, edge-only material can fall below that reference test; use `--spill small` when preserving those is essential.
 
 ### Edges: `--decontam`

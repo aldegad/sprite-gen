@@ -77,7 +77,7 @@ from sprite_gen._deps import np
 from sprite_gen.frames.cutout import GREEN, KEY_AUTO, KEY_WHITE, MAGENTA, cutout
 from sprite_gen.frames.decontam import palette_from_stats
 from sprite_gen.frames.extract import _border_key_candidate_field, _key_channel_split, _painted_key_leans
-from sprite_gen.frames.extract import _SPILL_FULL_MIN_TINT, DEFAULT_UNMIX_REACH
+from sprite_gen.frames.extract import _SPILL_FULL_MIN_TINT, DEFAULT_UNMIX_REACH, SpillKeep
 from sprite_gen.frames.extract import BORDER_MIN_FRACTION, FRAME_SIDES, own_border
 from sprite_gen.spec.runio import atomic_write_text, new_stage, refuse_overlap
 from sprite_gen.util.console import utf8_streams
@@ -90,11 +90,26 @@ EDGE_ROWS = 4  # rows/cols inspected at each edge
 # model paints reflections that are exactly that large. The still the clip was made
 # from is the evidence: if the still carries (almost) no key-coloured material, every
 # key tint in the clip was painted by the model and is spill.
-SPILL_MODES = ("auto", "small", "full")
+# `reference` is chosen, never judged (2026-12-18): a cast a video model laid over the whole subject (a white
+# shirt and grey trousers come back pink) can not be told from the subject's own pale key-ward colour (a pastel
+# dress, a pink cloak the still did not show, a coloured light) by pixels alone, so `auto` never picks it; an
+# agent or a person that sees a cast on the result asks for it (docs/video-pipeline.md 3a). It is `full` that
+# takes off no more than the cast's tint (`SpillKeep.amount`), and leaves the still's own key colours that are
+# stronger than the cast (`SpillKeep.colours`). The cast's tint is a shift: the median key tint of the clip's
+# pale surfaces less the still's (`_pale_tints`), read on SPILL_CLIP_SAMPLES frames spread over the clip.
+SPILL_MODES = ("auto", "small", "full", "reference")
 KEYS_READ = (GREEN, MAGENTA, KEY_WHITE, "brightness")  # what a clip's frames are keyed on, where `video-chain` compares them (brightness: no key, `--alpha-mode brightness`)
 SPILL_FULL_FRACTION = 1.0  # every tinted cluster is spill, whatever its size
 SPILL_FULL_MIN_TINT = _SPILL_FULL_MIN_TINT  # ... and whatever its strength (see extract.py)
 SPILL_REFERENCE_MAX = 0.005  # the still's own key material ≤ the engine's small-cluster share → full
+SPILL_CLIP_SAMPLES = 8
+SPILL_CAST_MAX_FRACTION = 0.35  # a pale surface: key tint at most this share of the key's own
+# `reference` keeps the still's key colours at least SPILL_KEEP_OVER_CAST times the cast's tint, in every shade
+# SPILL_KEEP_SHADES of them (a clip lights a colour a little darker or brighter than the still): a weaker or
+# paler one can not be told from the cast laid over a plain surface, and goes with it.
+SPILL_KEEP_OVER_CAST = 1.5
+SPILL_KEEP_SHADES = tuple(round(0.8 + 0.05 * i, 2) for i in range(9))  # 0.8 .. 1.2
+RESOLVED_SPILL = ("small", "full", "reference")  # what `key_frames` keys with (`auto` resolves to small or full)
 # The reference is keyed on its subject window only (`extract.subject_window`). A canvas padded
 # for motion room is mostly key, and the matte's memory grows with every pixel it keys, so keying
 # the whole canvas made the judgment grow with the padding. One keyed ring around the window is
@@ -439,6 +454,105 @@ def decide_spill(reference: Path, key: str) -> dict[str, Any]:
             "reference_fringe_policy": "dark-only", **facts}
 
 
+def _subject(keyed: Image.Image, kind: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """A keyed picture read for `reference`: its RGB, key tint (never below 0), key material (at the bar `full` keys
+    at, without the dark fringe) and inside (the subject past the matte's unmix band, where a pixel is the subject's
+    own colour and not a blend with the key)."""
+    from sprite_gen.frames.cutout import KEY_TARGETS
+    from sprite_gen.frames.extract import _key_tint_field, edge_band, key_material_mask
+
+    material, opaque = key_material_mask(keyed, KEY_TARGETS[kind], SPILL_FULL_MIN_TINT, require_hue=True,
+                                         ignore_fringe=DEFAULT_UNMIX_REACH)
+    rgb = np.asarray(keyed.convert("RGB")).astype(np.int32)
+    tint = np.maximum(_key_tint_field(rgb, *_key_channel_split(KEY_TARGETS[kind])), 0)
+    return rgb, tint, material, opaque & ~edge_band(opaque, DEFAULT_UNMIX_REACH)
+
+
+def _pale_tints(keyed: Image.Image, kind: str, plain: np.ndarray) -> np.ndarray:
+    """The key tints of a keyed picture's pale surfaces: pixels inside the subject (`_subject`) at most
+    `SPILL_CAST_MAX_FRACTION` of the key's own tint, whose colour with that whole tint taken off as `full` takes it
+    (`extract.despill_color`) is one of the still's plain colours (`plain`). On the still, its white, grey and pale
+    surfaces with their own tint; on a clip with a cast, the same surfaces with the cast on them."""
+    from sprite_gen.frames.cutout import KEY_TARGETS
+    from sprite_gen.frames.extract import despill_color, in_material_colours, key_tint_score
+
+    target = KEY_TARGETS[kind]
+    key_tint = key_tint_score(target, target)
+    rgb, tint, _, inner = _subject(keyed, kind)
+    pale = inner & (tint <= SPILL_CAST_MAX_FRACTION * key_tint)
+    if pale.any():
+        colours, inverse = np.unique(rgb[pale], axis=0, return_inverse=True)
+        groups = _key_channel_split(target)
+        untinted = np.array([despill_color(tuple(int(v) for v in c), target, key_tint,
+                                           max(key_tint_score(tuple(int(v) for v in c), target), 0.0),
+                                           chroma_groups=groups)[1] for c in colours], dtype=np.int32)
+        pale[pale] = in_material_colours(untinted, plain)[inverse.reshape(-1)]
+    return tint[pale]
+
+
+def reference_spill(reference: Path, key: str, clip_frames: list[Path]) -> tuple[dict[str, Any], SpillKeep | None]:
+    """`--spill reference`, asked for: the report, and what the spill pass keeps (`extract.SpillKeep`).
+
+    The cast's tint (`amount`) is the median key tint of the clip's pale surfaces (`_pale_tints`, on
+    `SPILL_CLIP_SAMPLES` frames spread over the clip, first and last included; the median of their medians) less the
+    median of the still's: a shift, so a pale key-ward colour the still owns (a pastel dress) is on both sides and is
+    not read as cast. The still's key colours at least `SPILL_KEEP_OVER_CAST` times the cast are kept, in every shade
+    `SPILL_KEEP_SHADES` of them (`SpillKeep.colours`); a weaker one can not be told from the cast and is not. A key
+    without a spill pass keys `small`."""
+    from sprite_gen.frames.cutout import KEY_TARGETS, extract_route
+
+    kind, window, painted, facts = _reference_window(reference, key)
+    if kind in KEY_TARGETS and window is None:
+        raise SystemExit(f"video-frames: --spill reference finds no subject in {reference}")
+
+    def keyed_frame(index: int) -> Image.Image:
+        with Image.open(clip_frames[index]) as frame:
+            return extract_route(frame.convert("RGBA"), kind, measure_unrecognised=False)[0]
+
+    return _cast_keep(reference, kind, window, painted, facts, len(clip_frames), keyed_frame)
+
+
+def cast_keep(reference: Path, key: str, keyed: list[Image.Image]) -> tuple[dict[str, Any], SpillKeep | None]:
+    """`reference_spill` read on pictures keyed already, a finished loop's cells (`video-loop-spill`), in place of a
+    clip's raw frames it keys first: the same cast, from the same pale surfaces, and the same colours of the still kept."""
+    from sprite_gen.frames.cutout import KEY_TARGETS
+
+    kind, window, painted, facts = _reference_window(reference, key)
+    if kind in KEY_TARGETS and window is None:
+        raise SystemExit(f"video-loop-spill: --reference finds no subject in {reference}")
+    return _cast_keep(reference, kind, window, painted, facts, len(keyed), lambda index: keyed[index])
+
+
+def _cast_keep(reference: Path, kind: str, window: Image.Image | None, painted: tuple[int, int, int] | None,
+               facts: dict[str, Any], frames: int, keyed_frame: Callable[[int], Image.Image]) -> tuple[dict[str, Any], SpillKeep | None]:
+    from sprite_gen.frames.cutout import KEY_TARGETS, extract_route
+    from sprite_gen.frames.extract import material_colours
+
+    if kind not in KEY_TARGETS:
+        return {"mode": "small", "reference": str(reference), "reason": f"key {kind!r} has no spill pass"}, None
+    still, _ = extract_route(window, kind, background_key=painted)
+    rgb, tint, material, inner = _subject(still, kind)
+    plain = material_colours(rgb[~material & inner])
+    still_tints = _pale_tints(still, kind, plain)
+    count = min(SPILL_CLIP_SAMPLES, frames)
+    picks = sorted({round(i * (frames - 1) / max(1, count - 1)) for i in range(count)})
+    frame_medians = []
+    for index in picks:
+        tints = _pale_tints(keyed_frame(index), kind, plain)
+        frame_medians.append(float(np.median(tints)) if tints.size else 0.0)
+    still_median = float(np.median(still_tints)) if still_tints.size else 0.0
+    clip_median = float(np.median(frame_medians)) if frame_medians else 0.0
+    amount = round(max(0.0, clip_median - still_median), 2)
+    strong = rgb[material & inner & (tint >= SPILL_KEEP_OVER_CAST * amount)]
+    owned = material_colours(np.concatenate([np.clip(np.rint(strong * shade), 0, 255) for shade in SPILL_KEEP_SHADES])
+                             if strong.size else strong)
+    decision = {"mode": "reference", "reason": "explicit", "reference": str(reference), "key": kind,
+                "cast_tint": amount, "clip_pale_tint": round(clip_median, 2), "still_pale_tint": round(still_median, 2),
+                "frame_pale_tints": [round(m, 2) for m in frame_medians], "frames_read": len(picks),
+                "kept_bins": int(owned.sum()), **facts}
+    return decision, SpillKeep(colours=owned, amount=amount)
+
+
 class KeyingRefused(SystemExit):
     """A refused keying (`key_frames`): its message, and the report of the frames it keyed, for `run_frames` to
     write with `status: refused`."""
@@ -486,6 +600,7 @@ def key_frames(
     decontam: str = DECONTAM_DEFAULT,
     alpha_mode: str = "chroma",
     plate: dict[str, Any] | None = None,
+    spill_keep: SpillKeep | None = None,
 ) -> dict[str, Any]:
     """Key `raw_files` into `keyed_dir` and read their edges; the report. The frames are keyed in a working folder
     beside it and handed over as `keyed_dir` when the run passes; a run that does not pass leaves them as
@@ -497,8 +612,10 @@ def key_frames(
         raise SystemExit(f"video-frames: unknown --alpha-mode {alpha_mode!r}")
     if alpha_mode == "brightness" and decontam == PALETTE:
         raise SystemExit("video-frames: brightness alpha does not use --decontam")
-    if alpha_mode == "chroma" and spill not in ("small", "full"):
-        raise SystemExit(f"video-frames: key_frames takes a resolved spill mode (small|full), got {spill!r}")
+    if alpha_mode == "chroma" and spill not in RESOLVED_SPILL:
+        raise SystemExit(f"video-frames: key_frames takes a resolved spill mode ({'|'.join(RESOLVED_SPILL)}), got {spill!r}")
+    if alpha_mode == "chroma" and (spill == "reference") != (spill_keep is not None):
+        raise SystemExit("video-frames: spill `reference` keys with what the still keeps (`spill_keep`), and only it")
     if decontam not in DECONTAM_MODES:
         raise SystemExit(f"video-frames: unknown --decontam {decontam!r}; expected one of {', '.join(DECONTAM_MODES)}")
     work = _withdraw(keyed_dir)
@@ -513,7 +630,7 @@ def key_frames(
                 return plate_mod.not_subject(found[k], size)
         report = (effect.key_frames(raw_files, work) if alpha_mode == "brightness" else
                   _key_chroma(raw_files, work, key=key, check_edges=check_edges, spill=spill, allow_subject=allow_subject,
-                              decontam=decontam, not_subject=not_subject))
+                              decontam=decontam, not_subject=not_subject, spill_keep=spill_keep))
         if found is not None:
             report["prop_plate"] = plate_mod.erase([work / f.name for f in raw_files], raw_files, found, plate)
     except BaseException:
@@ -528,7 +645,8 @@ def key_frames(
 
 
 def _key_chroma(raw_files: list[Path], keyed_dir: Path, *, key: str, check_edges: bool, spill: str, allow_subject: bool,
-                decontam: str, not_subject: Callable[[int], np.ndarray | None] | None = None) -> dict[str, Any]:
+                decontam: str, not_subject: Callable[[int], np.ndarray | None] | None = None,
+                spill_keep: SpillKeep | None = None) -> dict[str, Any]:
     # `not_subject(k)`: the pixels of frame k that are not the subject's (a prop plate's place), which the edge pass's
     # palette is learned without on the frame it is learned on
     clip_palette: dict[str, Any] | None = None
@@ -538,8 +656,11 @@ def _key_chroma(raw_files: list[Path], keyed_dir: Path, *, key: str, check_edges
     decontam_applied = 0
     decontam_skipped: list[str] = []  # why `auto` left a frame as the matte keyed it, frame by frame
     # Full correction lowers the tint threshold as well as lifting the size cap.
-    spill_max = SPILL_FULL_FRACTION if spill == "full" else None
-    spill_tint = SPILL_FULL_MIN_TINT if spill == "full" else None
+    # `reference` is `full` with the still's own key colours left alone and no more than the clip's cast taken off
+    # any other pixel (`spill_keep`).
+    every_tint = spill in ("full", "reference")
+    spill_max = SPILL_FULL_FRACTION if every_tint else None
+    spill_tint = SPILL_FULL_MIN_TINT if every_tint else None
     policy = "off" if not check_edges else ("subject-allowed" if allow_subject else "border")
     border: dict[str, Any] | None = None
     rows: list[dict[str, Any]] = []
@@ -584,7 +705,7 @@ def _key_chroma(raw_files: list[Path], keyed_dir: Path, *, key: str, check_edges
         dst = keyed_dir / src.name
         learn_without = not_subject(k) if not_subject is not None and decontam != OFF and clip_palette is None else None
         stats = cutout(src, dst, key=key, spill_max_fraction=spill_max, spill_min_tint=spill_tint,
-                       spill_require_hue=spill == "full", decontam=decontam, decontam_fit=DECONTAM_FIT,
+                       spill_require_hue=every_tint, spill_keep=spill_keep, decontam=decontam, decontam_fit=DECONTAM_FIT,
                        decontam_palette=clip_palette, decontam_edge_band=EDGE_ROWS, decontam_history=clip_history,
                        decontam_not_subject=learn_without,
                        # one exact key for the whole clip: an unrecognised background is refused below and its
@@ -743,8 +864,8 @@ def run_frames(clip: Path, out_dir: Path, *, key: str, allow_edge_contact: bool,
             raise SystemExit("video-frames: source manifest cannot overwrite source files or report")
     if spill not in SPILL_MODES:
         raise SystemExit(f"video-frames: unknown --spill {spill!r}; expected one of {', '.join(SPILL_MODES)}")
-    if alpha_mode == "chroma" and spill == "auto" and reference is None:
-        raise SystemExit("video-frames: --spill auto needs --reference (the still the clip was made from)")
+    if alpha_mode == "chroma" and spill in ("auto", "reference") and reference is None:
+        raise SystemExit(f"video-frames: --spill {spill} needs --reference (the still the clip was made from)")
     if decontam not in DECONTAM_MODES:
         raise SystemExit(f"video-frames: unknown --decontam {decontam!r}; expected one of {', '.join(DECONTAM_MODES)}")
     given = clip
@@ -759,12 +880,19 @@ def run_frames(clip: Path, out_dir: Path, *, key: str, allow_edge_contact: bool,
     # From here the run reads the clip: an earlier run's keyed frames are no longer handed over (`key_frames`).
     shutil.rmtree(keyed_dir, ignore_errors=True)
     meta = probe(clip)
-    decision = ({"mode": "off", "reason": "brightness alpha"} if alpha_mode == "brightness" else
-                decide_spill(Path(reference).expanduser().resolve(), key) if spill == "auto" else {"mode": spill, "reason": "explicit"})
     files = extract(clip, raw_dir, meta["stream_index"])
+    keep = None
+    if alpha_mode == "brightness":
+        decision: dict[str, Any] = {"mode": "off", "reason": "brightness alpha"}
+    elif spill == "auto":
+        decision = decide_spill(Path(reference).expanduser().resolve(), key)
+    elif spill == "reference":
+        decision, keep = reference_spill(Path(reference).expanduser().resolve(), key, files)
+    else:
+        decision = {"mode": spill, "reason": "explicit"}
     head = {"kind": REPORT_KIND, "clip": str(clip), "out_dir": str(out_dir), "raw_dir": str(raw_dir)}
     try:
-        report = key_frames(files, keyed_dir, key=key, check_edges=not allow_edge_contact, spill=decision["mode"], allow_subject=allow_subject_edge_contact, decontam=decontam, alpha_mode=alpha_mode, plate=plate)
+        report = key_frames(files, keyed_dir, key=key, check_edges=not allow_edge_contact, spill=decision["mode"], allow_subject=allow_subject_edge_contact, decontam=decontam, alpha_mode=alpha_mode, plate=plate, spill_keep=keep)
     except KeyingRefused as refused:
         # The run's record, written whatever it found: the frames it keyed are in `refused_dir`, and nothing is handed over.
         payload = {**head, "status": "refused", "error": str(refused), "keyed_dir": None, "refused_dir": str(refused_dir(keyed_dir)),
@@ -800,8 +928,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--allow-subject-edge-contact", action="store_true", help="accept the subject touching the top/left/right edge (a `video-canvas --fit tight` clip) but still refuse leftover key background there")
     parser.add_argument("--report", type=Path, help="report JSON (default <out-dir>/frames.report.json)")
     parser.add_argument("--source-manifest", type=Path, help="write exact clip/canvas/keyed-file digests and source timestamps (requires --reference)")
-    parser.add_argument("--spill", choices=SPILL_MODES, default="small", help="small: correct only small key-tinted clusters (default); full: every key tint in the subject is spill; auto: decide from --reference")
-    parser.add_argument("--reference", type=Path, help="the still the clip was made from (required by --spill auto)")
+    parser.add_argument("--spill", choices=SPILL_MODES, default="small", help="small: correct only small key-tinted clusters (default); full: every key tint in the subject is spill; auto: decide from --reference (full where the still owns no key colour, else small); reference: asked for when the result shows a key-coloured cast over the subject — takes the cast's tint (the clip's pale surfaces against --reference's) off every pixel and keeps the still's key colours stronger than it; a pale key-ward colour of the subject's own fades with the cast (docs/video-pipeline.md 3a)")
+    parser.add_argument("--reference", type=Path, help="the still the clip was made from (required by --spill auto and reference)")
     parser.add_argument("--prop-plate", type=Path, help="the `video-canvas --report` of a canvas painted with --prop-plate: the plate is searched for from the box it holds, found in each frame where the camera carried it or the subject turned it, and erased from every keyed frame (the subject crossing in front of it stays); the report's `prop_plate` says where it was and what went, a row a frame")
     parser.add_argument("--decontam", choices=DECONTAM_MODES, default=DECONTAM_DEFAULT, help="auto (default): re-explain key-tinted edges with the subject's own colours (one palette per clip, video fit) where it applies, the reason recorded where not (a white key, a subject with no interior; brightness alpha is off); palette: the same, failing where it cannot run; off: the matte as is")
 

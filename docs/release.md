@@ -1,6 +1,6 @@
 # 릴리즈 — 태그를 push 하고, 레인이 빌드한 것으로 릴리즈 페이지를 낸다
 
-> Owns: How a vX.Y.Z tag becomes a release page, the gates a release passes (the Linux lane on GitHub-hosted runners, every test but RIFE's; the GPU lane on the maintainer's NVIDIA host, RIFE's tests where a change reaches them), the gates block of the release page, what the lane builds and the publisher attaches, and what stays manual · Index: [docs/README.md](README.md)
+> Owns: How a vX.Y.Z tag becomes a release page, the gates a release passes (the Linux lane on GitHub-hosted runners, every test but RIFE's; the GPU lane on the maintainer's NVIDIA host, RIFE's tests where a change reaches them), the gates block of the release page, a patch release on an older tag (hotfix) and its Latest, what the lane builds and the publisher attaches, and what stays manual · Index: [docs/README.md](README.md)
 
 릴리즈 페이지는 손으로 만들지 않는다. `vX.Y.Z` 태그를 push 한 뒤 `scripts/release_publish.py` 가
 그 태그의 `CHANGELOG.md` 절을 본문으로 페이지를 만든다. 사람이 `gh release create` 의 인자를
@@ -273,6 +273,33 @@ RIFE 의 시험이 자기 파일 밖에서 읽는 것(`tests/conftest.py`, `test
    ```bash
    gh release view vX.Y.Z --repo aldegad/sprite-gen
    ```
+
+## 핫픽스 — 옛 릴리즈 위의 패치 버전
+
+앱처럼 옛 릴리즈를 물고 있는 쪽에 수정 하나만 보내야 할 때는, main 에 쌓인 미출시 변경을 싣지 않고 그 릴리즈의
+태그 위에 수정 커밋만 얹어 패치 버전을 낸다. 위 "한 묶음" 과 다른 점은 셋이다.
+
+1. **가지는 옛 태그에서 딴다** — `git switch -c hotfix/vX.Y.Z vX.Y.W`. 수정 커밋을 cherry-pick 하고, 그 트리의
+   "한 묶음" 1 처럼 릴리즈 커밋을 만든다(CHANGELOG 의 `## vX.Y.Z - <제목>` 절, `pyproject.toml`, `SKILL.md`). 충돌을 푼
+   것이 수정의 뜻을 바꾸면 멈춘다.
+2. **main 에 머지하지 않는다** — 가지를 push 하고, 그 가지 머리 SHA 에서 **그 트리의** `docs/release.md` 가 정한 레인을
+   돈다. 옛 트리의 문서와 스크립트가 그 릴리즈의 절차다(레인 스크립트도 그 트리의 것이 돈다). `--shard` 를 모르는 옛
+   트리(4.3 줄처럼 `linux_lane.sh` 가 `--rife-unmeasured`·`--rife-only` 로 나뉘는 것)는 레인 레포의 가지 `rife-split`
+   에 남긴 옛 워크플로로 돈다: `gh workflow run linux-lane.yml --repo aldegad/sprite-gen-lane --ref rife-split -f sha=<가지
+   머리 SHA> -f ref=<가지> -f artifact=true`. 그 실행은 `--rife-unmeasured`(exit 3)와 `--rife-only`(exit 0) 두 잡이
+   함께 초록이면 통과다. 태그는 레인이 잰 바로 그 커밋에 붙인다. 통과는 트리 하나의 것이므로 머지 커밋이 없어도 같은 규칙이다. 패키지와 페이지는 "한 묶음" 4–6 과
+   같다.
+3. **Latest 를 되돌린다** — `gh release create` 는 새 릴리즈를 Latest 로 만든다. 더 높은 버전이 이미 공개돼 있으면
+   페이지를 낸 바로 뒤 그 버전으로 되돌리고 확인한다.
+
+   ```bash
+   gh release edit <가장 높은 태그> --latest --repo aldegad/sprite-gen
+   gh release list --repo aldegad/sprite-gen --limit 3
+   ```
+
+같은 수정은 main 에도 PR 로 넣는다. main 의 CHANGELOG 에는 `## vX.Y.Z` 절을 버전 순서 자리에 두어, 다음 정식
+릴리즈가 그 수정을 빠뜨리지 않고 핫픽스의 기록도 남게 한다. v4.3.1 이 이 길로 나갔다(4.3.0 위에, 4.4.0 이 이미
+공개된 뒤).
 
 ## Gates 칸 — 무엇이 돌았고 무엇이 돌지 않았나
 
