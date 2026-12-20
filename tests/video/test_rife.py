@@ -7,8 +7,11 @@ PATH or the install root; tests/conftest.py); the locating rules need no binary 
 
 from __future__ import annotations
 
+import ctypes
 import os
 import stat
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -129,6 +132,52 @@ def test_every_call_of_rife_v4_6_asks_for_both_augmentations_and_never_the_cpu_p
 def test_sprite_gen_rife_tta_names_another_augmentation_or_none(monkeypatch, tmp_path, named, flags):
     modes, record = _modes_asked(monkeypatch, tmp_path, named)
     assert modes == [flags, flags] and record["tta"] == " ".join(flags)
+
+
+@pytest.mark.parametrize("separator, written", [(".", "0.2500"), (",", "0,2500")])
+def test_a_call_writes_its_time_with_the_decimal_separator_the_binary_reads(monkeypatch, tmp_path, separator, written):
+    """A Windows binary reads `-s` in the regional format, and refuses 0.2500 where the separator is a comma."""
+    asked = []
+
+    def run(argv, **_):
+        asked.append(argv[argv.index("-s") + 1])
+        Image.open(argv[argv.index("-0") + 1]).save(argv[argv.index("-o") + 1])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(rife, "_decimal_point", lambda: separator)
+    monkeypatch.setattr(rife.subprocess, "run", run)
+    rife._call(tmp_path / rife.BINARY, tmp_path / rife.MODEL, _disc(40), _disc(72), 0.25, tmp_path, ())
+    assert asked == [written]
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_the_decimal_separator_is_a_point_off_windows_even_where_a_test_says_windows(monkeypatch, windows):
+    monkeypatch.delattr(ctypes, "windll", raising=False)
+    monkeypatch.setattr(rife, "WINDOWS", windows)
+    assert rife._decimal_point() == "."
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="reads the Windows regional format")
+@pytest.mark.parametrize("region", [None, "tr-TR", "de-DE", "ko-KR"])
+def test_the_decimal_separator_is_the_one_the_c_runtime_reads_a_number_with(monkeypatch, region):
+    """The C runtime of the user's regional format (None) and of three named ones, read without changing any: it reads
+    0.25 from the separator Windows names for that region, which is what the binary's setlocale(LC_ALL, "") makes of it."""
+    kernel32, crt = ctypes.windll.kernel32, ctypes.CDLL("ucrtbase")
+    crt._create_locale.restype, crt._wtof_l.restype = ctypes.c_void_p, ctypes.c_double
+    crt._wtof_l.argtypes = [ctypes.c_wchar_p, ctypes.c_void_p]
+    crt._free_locale.argtypes = [ctypes.c_void_p]
+
+    class Kernel32:
+        @staticmethod
+        def GetLocaleInfoEx(_, *rest):
+            return kernel32.GetLocaleInfoEx(region, *rest)
+
+    monkeypatch.setattr(rife.ctypes, "windll", type("Windll", (), {"kernel32": Kernel32}))
+    locale = crt._create_locale(0, (region or "").encode("ascii"))
+    try:
+        assert crt._wtof_l(f"0{rife._decimal_point()}2500", locale) == 0.25
+    finally:
+        crt._free_locale(locale)
 
 
 def test_a_call_past_its_time_is_a_rife_that_failed(monkeypatch, tmp_path):

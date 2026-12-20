@@ -66,6 +66,7 @@ again would give the same bytes.
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import importlib
 import io
@@ -277,6 +278,7 @@ GPU_CHOOSING_LAYERS = ("device_select", "optimus", "switchable_graphics")
 LOADER_LAYERS_DISABLE = "~implicit~"
 LOADER_LAYERS_ALLOW = ",".join(f"*{name}*" for name in GPU_CHOOSING_LAYERS)
 WINDOWS = sys.platform == "win32"
+LOCALE_SDECIMAL = 0x0E  # GetLocaleInfoEx: the decimal separator
 IMPLICIT_LAYERS_KEY = r"SOFTWARE\Khronos\Vulkan\ImplicitLayers"
 # `Cache`: the first thing a kept frame's key is made from — another way of keying or keeping frames is another
 # name, so no frame kept the old way is taken — and the PNG text a kept frame names its own pixels' sha256 under.
@@ -604,6 +606,17 @@ def binary_env() -> dict[str, str]:
     return env
 
 
+def _decimal_point() -> str:
+    """The decimal separator the binary reads its arguments with. On Windows its wmain calls setlocale(LC_ALL, ""), so it
+    is the regional format's, a comma in many; elsewhere, or where Windows names none, a point."""
+    if not hasattr(ctypes, "windll"):  # the host itself, not WINDOWS, which a test sets on any host
+        return "."
+    text = ctypes.create_unicode_buffer(8)
+    # NULL: LOCALE_NAME_USER_DEFAULT. A separator the call cannot give leaves the buffer empty.
+    ctypes.windll.kernel32.GetLocaleInfoEx(None, LOCALE_SDECIMAL, text, len(text))
+    return text.value or "."
+
+
 def _call(binary: Path, model: Path, a: Image.Image, b: Image.Image, t: float, tmp: Path,
           modes: tuple[str, ...] | None = None) -> Image.Image:
     """One run of the binary from `a` to `b` at `t`, with the augmentation `tta()` names for the model, or `modes`
@@ -613,10 +626,11 @@ def _call(binary: Path, model: Path, a: Image.Image, b: Image.Image, t: float, t
     b.save(tmp / "b.png")
     out = tmp / "o.png"
     out.unlink(missing_ok=True)
+    at = f"{t:.4f}".replace(".", _decimal_point())
     try:
         proc = subprocess.run(
-            [str(binary), "-0", str(tmp / "a.png"), "-1", str(tmp / "b.png"), "-o", str(out), "-s", f"{t:.4f}", "-m", str(model), *modes],
-            capture_output=True, text=True, timeout=CALL_TIMEOUT_SECONDS, env=binary_env(),
+            [str(binary), "-0", str(tmp / "a.png"), "-1", str(tmp / "b.png"), "-o", str(out), "-s", at, "-m", str(model), *modes],
+            capture_output=True, text=True, encoding="locale", timeout=CALL_TIMEOUT_SECONDS, env=binary_env(),
         )
     except subprocess.TimeoutExpired as exc:
         raise RifeUnavailable(f"{binary.name} made no frame in {CALL_TIMEOUT_SECONDS} s and was stopped "
