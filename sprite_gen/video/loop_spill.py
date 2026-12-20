@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import shutil
 import sys
 from pathlib import Path
@@ -73,10 +74,12 @@ def _played(path: Path) -> tuple[list[bytes], list[int], int | None]:
 def _shown(webp: Path, cells: list[Image.Image]) -> tuple[list[int], int, int | None, int | None]:
     """Which cell each shown frame of the loop's WebP is, as `video-loop` wrote it (its cells as they are, lossless and
     exact; a run of one cell shown twice is one frame of twice the delay), its delay, and the WebP's and the GIF's
-    loop counts as `video-loop` gives them (0, or played once: 1 and none)."""
+    loop counts as `video-loop` gives them (0, or played once: 1 and none). `video-loop` gives every frame a whole
+    number of its delay, so the delay is the greatest common divisor of the frames' durations: a loop whose every
+    cell is held two times or more shows no frame of the delay alone, and each cell keeps its time."""
     frames, durations, loop = _played(webp)
     by_bytes = {cell.tobytes(): k for k, cell in reversed(list(enumerate(cells)))}
-    delay = min(d for d in durations if d > 0) if any(durations) else 0
+    delay = math.gcd(*(d for d in durations if d > 0))
     if delay <= 0:
         raise SystemExit(f"{VERB}: {webp.name} names no frame delay")
     order: list[int] = []
@@ -84,7 +87,7 @@ def _shown(webp: Path, cells: list[Image.Image]) -> tuple[list[int], int, int | 
         if frame not in by_bytes:
             raise SystemExit(f"{VERB}: frame {k} of {webp.name} is none of the strip's cells; this verb recolours a loop "
                              "as video-loop wrote it")
-        order += [by_bytes[frame]] * max(1, round(duration / delay))
+        order += [by_bytes[frame]] * max(1, duration // delay)
     once = loop == 1
     return order, delay, 1 if once else 0, None if once else 0
 
