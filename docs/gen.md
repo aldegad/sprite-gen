@@ -528,7 +528,13 @@ One `POST /v1beta/interactions` on `GEMINI_API_KEY` with the model `gemini-nano-
 as [Google documents it](https://aistudio.google.com/docs/image-generation) (read
 2026-12-21). It is **billed per call**, and the model has no free tier: a key whose project
 has no billing, or whose prepaid credit is spent (HTTP 402 `payment_required`), draws
-nothing. The list price is $0.0336 for a 1K picture and $0.0504 for a 2K one, and the
+nothing.
+
+**No picture has been made through this route yet.** It is written to Google's documents and
+tested on recorded-shape answers; the live API has answered a model lookup and refused a
+generation for spent credit (402), so a real picture, edit or mask is still to be checked.
+
+The list price is $0.0336 for a 1K picture and $0.0504 for a 2K one, and the
 input and thinking tokens on top ([pricing](https://aistudio.google.com/docs/pricing),
 2026-12-21); the report's `usage` says what one call used.
 
@@ -579,7 +585,7 @@ The report keeps `extra.mask` (`path`, `sha256`, `editable_pct`).
 
 | Provider | `--mask` | Does it bind the model? |
 |---|---|---|
-| `gemini` | sent as it is, tagged `mask` | documented as a hard mask: edits are restricted to the white, black stays. The first `--ref` must be at least 512 px on each side, at most 8:1 and within the API's 2K budget |
+| `gemini` | sent as it is, tagged `mask` | documented as a hard mask: edits are restricted to the white, black stays (not yet checked on a real picture). The first `--ref` must be at least 512 px on each side, at most 8:1 and within the API's 2K budget |
 | `higgsfield` | on the CLI login with `--model nano_banana_3`: uploaded with `higgsfield upload create`, then `--mask` | the same model. Every other Higgsfield model is refused: several declare a mask, and none documents which side is redrawn. The API key route has no mask |
 | `openai` | as a PNG whose transparent part is what may change (`images/edits` `mask`) | **no**: OpenAI calls it guidance the model may not follow to its exact shape. Expect the kept part to be redrawn |
 | `codex`, `grok`, `antigravity` | refused by name | their picture tools take none. Say in the prompt what may change and what stays |

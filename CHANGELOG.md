@@ -2,14 +2,14 @@
 
 All notable public changes to `sprite-gen` are recorded here. Versions track the `version:` field in `SKILL.md` and `pyproject.toml`.
 
-## Unreleased
+## v4.7.0 - gen --mask, a provider order for calls that name none, and Nano Banana 3 on the Gemini API
 
-**Nothing changes until you ask for it: with no provider order saved a call that names no provider runs on codex and asks when codex cannot run, as before. A settings file that cannot be read now stops such a call before codex is asked, not only when codex cannot run. No new dependency.**
+**Upgrading from 4.6.1: nothing changes until you ask for it: with no provider order saved a call that names no provider runs on codex and asks when codex cannot run, as before. A settings file that cannot be read now stops such a call before codex is asked, not only when codex cannot run. No new dependency.**
 
 ### Images
 
-- **New: `gen --mask MASK.png` says what of the first `--ref` may change**: white may, black is kept, one meaning on every provider. `gemini` and `higgsfield --model nano_banana_3` take it as a hard mask, `openai` as guidance its model may not follow exactly; every other provider refuses it by name instead of ignoring it. [gen](docs/gen.md#--mask--what-of-the-first-reference-may-change)
-- **New: `gen --provider gemini`**: Nano Banana 3 on the Gemini API with `GEMINI_API_KEY`, billed per call, so only when you chose it. Pictures, edits with up to 14 references, masks and real transparency. `SPRITE_GEN_GEMINI_BASE_URL` moves its address. [gen](docs/gen.md#gemini-api--nano-banana-3)
+- **New: `gen --mask MASK.png` says what of the first `--ref` may change**: white may, black is kept, one meaning on every provider. `gemini` and `higgsfield --model nano_banana_3` take it as a hard mask (on `gemini` by its documents, not yet checked on a real picture), `openai` as guidance its model may not follow exactly; every other provider refuses it by name instead of ignoring it. [gen](docs/gen.md#--mask--what-of-the-first-reference-may-change)
+- **New: `gen --provider gemini`**: Nano Banana 3 on the Gemini API with `GEMINI_API_KEY`, billed per call, so only when you chose it. Pictures, edits with up to 14 references, masks and real transparency. Written to Google's documents and tested without the service: **no real picture has been made through it yet.** `SPRITE_GEN_GEMINI_BASE_URL` moves its address. [gen](docs/gen.md#gemini-api--nano-banana-3)
 - **New: a provider order.** `sprite-gen defaults save --provider-order codex,antigravity` (or `SPRITE_GEN_PROVIDER_ORDER`): a call that names no provider runs on the first one that is signed in and has usage left, says each switch on stderr, and asks (exit 75) after the last. A saved `--codex-unavailable X` still reads as codex, then X. `--image-provider order` has guided image requests follow it. [gen](docs/gen.md#provider-order)
 
 ## v4.6.1 - `video-loop-spill` keeps each cell's time on a loop whose every cell is held two times or more
