@@ -2,6 +2,16 @@
 
 All notable public changes to `sprite-gen` are recorded here. Versions track the `version:` field in `SKILL.md` and `pyproject.toml`.
 
+## v4.6.1 - `video-loop-spill` keeps each cell's time on a loop whose every cell is held two times or more
+
+**Upgrading from 4.6.0: every output is unchanged but `video-loop-spill`'s GIF and WebP of a loop whose every cell is held two times or more, which now play each cell for as long as the loop it read did. `implementation_sha256` in reports changes because `sprite_gen/video/loop_spill.py` changed; `rife.CODE_SHA256` does not change. No new dependency.**
+
+### Spill
+
+- **Fixed: `video-loop-spill` read the loop's delay as its WebP's shortest frame.** A loop whose every cell is held two times or more shows no frame of the delay alone, so cells held 2 and 3 times (80 and 120 ms) came back as 80 and 160 ms. `video-loop` gives each frame a whole number of its delay, so the delay is now read as the greatest common divisor of the frames' times, and each cell keeps its time. A loop with a cell shown once was read right and is unchanged. [video-pipeline](docs/video-pipeline.md#a-finished-loop--video-loop-spill)
+- Docs: `docs/video-pipeline.md` names the size the synthetic characters of `tests/video/test_spill_clip_over_still.py` are drawn at as the tests draw them, 160 px (it said 256).
+- Tests: `tests/video/test_loop_spill.py` recolours loops whose cells are held 2, 3, 2, 3 times, 3, 2, 4, 3 times and 2 times each, and checks the WebP and GIF play each new cell for as long as the old; the first two fail on 4.6.0.
+
 ## v4.6.0 - `video-frames --spill reference` takes off the background-colour cast a video model laid over the subject, against the still it was made from, and `video-loop-spill` takes it off a finished loop, its colours alone
 
 **Upgrading from 4.5.0: every output is unchanged unless you ask for the new choice: `--spill auto` (the default) keys byte for byte as before. `--spill` takes a new choice, `reference`, used only where it is asked for; `video-loop-spill` is a new command and changes nothing it is not run on. No new dependency.**

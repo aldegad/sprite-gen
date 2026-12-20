@@ -230,3 +230,26 @@ def test_a_cell_shown_twice_in_a_row_is_shown_twice_again(cast, tmp_path):
     assert [new_cells.index(f) for f in frames] == [0, 1, 2, 3]
     assert durations == [40, 80, 40, 120]
     assert _played(tmp_path / "out" / "walk.gif")[1] == [40, 80, 40, 120]
+
+
+@pytest.mark.parametrize("runs", [(2, 3, 2, 3), (3, 2, 4, 3), (2, 2, 2, 2)])
+def test_a_loop_whose_every_cell_is_held_keeps_each_cells_time(cast, tmp_path, runs):
+    """A loop whose WebP holds every cell two times or more (no frame of the loop's own delay to read it from): the
+    recoloured WebP and GIF show each new cell for as long as the old one was shown, not rounded to the shortest."""
+    scene, delivered, _, _ = cast
+    copy = tmp_path / "loop"
+    copy.mkdir()
+    for suffix in (".strip.png", ".strip.json"):
+        (copy / f"walk{suffix}").write_bytes((delivered / f"walk{suffix}").read_bytes())
+    cells = [Image.fromarray(c.astype(np.uint8), "RGBA") for c in _cells(delivered)]
+    pick = [cells[k] for k, run in enumerate(runs) for _ in range(run)]
+    loop_mod.write_webp(pick, copy / "walk.webp", delay_ms=40)
+    loop_mod.save_clean_gif(pick, copy / "walk.gif", duration_ms=40, loop=0, alpha_threshold=128)
+    want = [40 * run for run in runs]
+    assert _played(copy / "walk.webp")[1] == want
+    loop_spill.run_loop_spill(copy, "walk", tmp_path / "out", reference=scene["still"], key="magenta")
+    new_cells = [c.astype(np.uint8).tobytes() for c in _cells(tmp_path / "out")]
+    frames, durations, _ = _played(tmp_path / "out" / "walk.webp")
+    assert [new_cells.index(f) for f in frames] == list(range(len(runs)))
+    assert durations == want
+    assert _played(tmp_path / "out" / "walk.gif")[1] == want
