@@ -6,11 +6,13 @@ import argparse
 import json
 from pathlib import Path
 
-from sprite_gen.gen import CODEX_UNAVAILABLE_SETTING, codex_unavailable_choice
+from sprite_gen.gen import (CODEX_UNAVAILABLE_ASK, CODEX_UNAVAILABLE_SETTING, PROVIDER_ORDER_SETTING, PROVIDERS,
+                            codex_unavailable_choice, provider_order)
+from sprite_gen.gen.base import PROVIDER_CODEX
 
 from .access import BILLING_API_CREDIT, LOGIN_UNAVAILABLE, probe_access
-from .catalog import (CURATION, FIELDS, FLOWS, GENERAL_FIELDS, IMAGE_PROVIDER, MOTION_METHOD, MOTION_METHODS, SPRITE,
-                      validate_choices)
+from .catalog import (CURATION, FIELDS, FLOWS, GENERAL_FIELDS, IMAGE_PROVIDER, MOTION_METHOD, MOTION_METHODS,
+                      PROVIDER_ORDER_CHOICE, SPRITE, validate_choices)
 from .preferences import read_settings
 
 
@@ -42,7 +44,13 @@ def guide(kind: str, *, stage: str = "start", base_image: Path | None = None, re
     questions, blocked, access = [], [], []
     # Asked once, before the first generation, and saved: what a call that names no provider does when codex cannot
     # run. The environment answers it as well; it is never asked over a saved or given answer.
-    codex_choice, codex_choice_source = codex_unavailable_choice()
+    # A given order says it too.
+    order = provider_order()
+    if order.listed:
+        after = order.providers[order.providers.index(PROVIDER_CODEX) + 1:] if PROVIDER_CODEX in order.providers else ()
+        codex_choice, codex_choice_source = (after or (CODEX_UNAVAILABLE_ASK,))[0], order.chosen_by
+    else:
+        codex_choice, codex_choice_source = codex_unavailable_choice()
     if stage == "start":
         for field in active_fields:
             if field not in selected:
@@ -52,15 +60,25 @@ def guide(kind: str, *, stage: str = "start", base_image: Path | None = None, re
                               "save": "general"})
         # Report every candidate while choosing, then only the services actually
         # used. One probe per provider: its images and videos share one credential.
-        required = set()
-        if IMAGE_PROVIDER in active_fields and selected.get(IMAGE_PROVIDER):
+        required, probed = set(), {}
+        if IMAGE_PROVIDER in active_fields and selected.get(IMAGE_PROVIDER) == PROVIDER_ORDER_CHOICE:
+            # The call names none: what it needs is the first of the order that can run here.
+            for provider in order.providers:
+                probed[provider] = probe_access(provider)
+                if probed[provider]["login"] != LOGIN_UNAVAILABLE:
+                    required.add(provider)
+                    break
+            else:
+                blocked.append({"provider": PROVIDER_ORDER_CHOICE, "reason": "; ".join(
+                    f"{provider}: {state['reason']}" for provider, state in probed.items())})
+        elif IMAGE_PROVIDER in active_fields and selected.get(IMAGE_PROVIDER):
             required.add(selected[IMAGE_PROVIDER])
         motion = MOTION_METHODS.get(selected.get(MOTION_METHOD, ""))
         if motion:
             required.add(motion["provider"])
-        candidates = required or set(_question(IMAGE_PROVIDER)["options"])
+        candidates = required | set(probed) or set(_question(IMAGE_PROVIDER)["options"])
         for provider in sorted(candidates):
-            state = probe_access(provider)
+            state = probed.get(provider) or probe_access(provider)
             access.append(state)
             if provider not in required:
                 continue
@@ -96,6 +114,7 @@ def guide(kind: str, *, stage: str = "start", base_image: Path | None = None, re
             "notice": " / ".join(labels), "selected": selected, "sources": sources,
             "settings_revision": snapshot["revision"], "settings_path": snapshot["path"],
             CODEX_UNAVAILABLE_SETTING: {"choice": codex_choice, "source": codex_choice_source},
+            PROVIDER_ORDER_SETTING: {"providers": list(order.providers), "source": order.chosen_by},
             "access": access, "blocked": blocked, "questions": questions, "pipeline": pipeline,
             CURATION: selected.get(CURATION, "ask") if stage == "finish" else "after-result",
             "save_candidate": selected if stage == "finish" and CURATION in selected else None}
@@ -106,7 +125,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--stage", choices=("start", "finish"), default="start")
     parser.add_argument("--base-image", type=Path)
     parser.add_argument("--result", type=Path)
-    parser.add_argument("--confirmed-access", action="append", choices=FIELDS[IMAGE_PROVIDER]["options"], default=[])
+    parser.add_argument("--confirmed-access", action="append", choices=PROVIDERS, default=[])
     parser.add_argument("--confirm-api-billing", action="store_true")
     for key, field in FIELDS.items():
         parser.add_argument("--" + key.replace("_", "-"), choices=field["options"])

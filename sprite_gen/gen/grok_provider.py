@@ -11,11 +11,8 @@ from __future__ import annotations
 
 import base64
 import binascii
-import io
 import time
 from pathlib import Path
-
-from PIL import Image, UnidentifiedImageError
 
 from . import address, refusal, retry, xai
 from .base import (
@@ -27,6 +24,7 @@ from .base import (
     ProviderRun,
     announce_api_billing,
     publish_png,
+    read_reference,
 )
 
 DEFAULT_MODEL = "grok-imagine-image-2.0"
@@ -53,15 +51,7 @@ ASPECT_RATIOS = ("auto", "1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3",
 
 
 def _reference(path: Path) -> dict:
-    try:
-        data = path.read_bytes()
-        with Image.open(io.BytesIO(data)) as source:
-            source.load()
-            mime = Image.MIME.get(source.format)
-        if mime not in ("image/png", "image/jpeg", "image/webp"):
-            raise ValueError("reference must be PNG, JPEG or WebP")
-    except (OSError, ValueError, UnidentifiedImageError) as exc:
-        raise SystemExit(f"grok-gen: invalid reference image {path}") from exc
+    mime, data = read_reference(path, label="grok-gen")
     return {"type": "image_url", "url": f"data:{mime};base64," + base64.b64encode(data).decode("ascii")}
 
 

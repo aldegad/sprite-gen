@@ -38,6 +38,7 @@ from pathlib import Path
 
 from . import codex_accounts
 from .base import (
+    CAUSE_USAGE,
     GEN_TIMEOUT_SECONDS,
     LOGINS_OFF,
     PROVIDER_CODEX,
@@ -45,6 +46,7 @@ from .base import (
     announce_api_billing,
     GenRequest,
     GenTimeoutError,
+    ProviderCannotRun,
     ProviderRun,
     logins_on,
     provider_binary,
@@ -159,14 +161,13 @@ def usage_limit(said: list[str]) -> str | None:
     return next((message for message in said if any(words in message for words in USAGE_LIMIT_MESSAGES)), None)
 
 
-class CodexUsageLimit(SystemExit):
+class CodexUsageLimit(ProviderCannotRun):
     """`codex exec` ended on its usage limit wherever the call may run (`codex_accounts.moved_after_refusal`). A call
-    turns it into the question, or for a call that named no provider into the user's choice (`gen.run_on_default`).
-    `said` is codex's message."""
+    turns it into the question, or for a call that named no provider into the next provider of the order
+    (`gen.run_on_default`). `said` is codex's message."""
 
     def __init__(self, message: str, said: str) -> None:
-        super().__init__(message)
-        self.said = said
+        super().__init__(message, cause=CAUSE_USAGE, said=said)
 
 
 @dataclass(frozen=True)

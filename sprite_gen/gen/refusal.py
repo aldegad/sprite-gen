@@ -30,7 +30,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from .base import PROVIDER_GROK, PROVIDER_HIGGSFIELD, PROVIDER_OPENAI
+from .base import PROVIDER_GEMINI, PROVIDER_GROK, PROVIDER_HIGGSFIELD, PROVIDER_OPENAI
 
 CODE_PATTERN = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 
@@ -60,6 +60,11 @@ POLICY_CODES: dict[str, frozenset[str]] = {
     # Higgsfield names a moderation block by the request's status, `nsfw` (docs.higgsfield.ai concepts/requests,
     # 2026-12-01; the CLI's job status alike), never by an error code: `higgsfield._ended` says it.
     PROVIDER_HIGGSFIELD: frozenset(),
+    # The Gemini API's "generation blocked codes": "policy, safety, or content restrictions blocked the model's output
+    # ... modify your input" (aistudio.google.com/docs/api-errors, 2026-12-21), but for `language` and `image_other`,
+    # which name no policy.
+    PROVIDER_GEMINI: frozenset({"safety", "recitation", "prohibited_content", "spii", "blocklist", "image_safety",
+                                "image_prohibited_content", "image_recitation", "content_blocked"}),
 }
 
 

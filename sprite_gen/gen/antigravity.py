@@ -36,9 +36,12 @@ from typing import Any, Mapping, NoReturn
 
 from . import refusal
 from .base import (
+    CAUSE_LOGIN,
+    CAUSE_USAGE,
     GEN_TIMEOUT_SECONDS,
     LOGINS_OFF,
     GenTimeoutError,
+    ProviderCannotRun,
     logins_on,
     provider_binary,
     provider_subprocess_env,
@@ -116,13 +119,14 @@ def models(*, who: str) -> tuple[str, ...]:
     """The model ids the signed-in account may run. Refused without a login, and where the answer does not say
     whether one is here: `agy -p` would open a browser."""
     if not logins_on():
-        raise SystemExit(f"{who}: {LOGINS_OFF}; Antigravity runs on its own login only — name --provider openai or "
-                         "grok, which run on an API key")
+        raise ProviderCannotRun(f"{who}: {LOGINS_OFF}; Antigravity runs on its own login only — name --provider openai "
+                                "or grok, which run on an API key", cause=CAUSE_LOGIN, said=LOGINS_OFF)
     try:
         done = _spawn([provider_binary(BINARY), "models"], env=child_env(), timeout=COMMAND_TIMEOUT_SECONDS)
     except FileNotFoundError:
-        raise SystemExit(f"{who}: agy CLI not found on PATH; install the Antigravity CLI "
-                         f"(https://antigravity.google), then {LOGIN_HINT}") from None
+        raise ProviderCannotRun(f"{who}: agy CLI not found on PATH; install the Antigravity CLI "
+                                f"(https://antigravity.google), then {LOGIN_HINT}", cause=CAUSE_LOGIN,
+                                said="agy CLI not found on PATH") from None
     except (OSError, subprocess.SubprocessError) as exc:
         raise SystemExit(f"{who}: `agy models` did not answer ({type(exc).__name__}); refusing to guess whether "
                          "Antigravity is signed in") from None
@@ -131,7 +135,8 @@ def models(*, who: str) -> tuple[str, ...]:
         return listed
     said = done.stderr + done.stdout
     if done.returncode != 0 and "sign in" in said.lower():
-        raise SystemExit(f"{who}: agy is not signed in; {LOGIN_HINT}")
+        raise ProviderCannotRun(f"{who}: agy is not signed in; {LOGIN_HINT}", cause=CAUSE_LOGIN,
+                                said="agy is not signed in")
     raise SystemExit(f"{who}: `agy models` answered exit {done.returncode} and no model list; refusing to guess "
                      f"whether Antigravity is signed in: {_masked(said)}")
 
@@ -173,8 +178,8 @@ def _local(uri: str) -> Path:
 
 def _refused(who: str, said: str, *, quota: bool, otherwise: str) -> NoReturn:
     if quota or any(words in said.lower() for words in QUOTA_WORDS):
-        raise SystemExit(f"{who}: Antigravity's quota refused it: {said}; wait for it to reset (`/usage` in `agy` "
-                         "shows when) or name another provider")
+        raise ProviderCannotRun(f"{who}: Antigravity's quota refused it: {said}; wait for it to reset (`/usage` in "
+                                "`agy` shows when) or name another provider", cause=CAUSE_USAGE, said=said)
     raise SystemExit(f"{who}: {otherwise}: {said}")
 
 

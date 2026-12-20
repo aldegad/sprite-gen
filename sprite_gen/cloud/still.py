@@ -48,8 +48,8 @@ RECEIPT_SUFFIX = ".cloud.json"
 KIND_RECEIPT = "sprite-gen-cloud-still"
 KIND_REPORT = "sprite-gen-cloud-still-report"
 # `gen`'s flags that steer the local pipeline, by their argparse names: given on the cloud, each is refused.
-LOCAL_ONLY = ("model", "resolution", "size", "alpha_mode", "decontam", "facing_fix", "trim_alpha", "layout_guide",
-              "white_check", "keep_session", "workdir")
+LOCAL_ONLY = ("model", "resolution", "size", "mask", "alpha_mode", "decontam", "facing_fix", "trim_alpha",
+              "layout_guide", "white_check", "keep_session", "workdir")
 # `gen`'s prompt pieces the still request has no field for: the cloud writes the view sentence for `direction`.
 NO_FIELD = ("facing", "handed", "body_plan")
 QUALITIES = ("low", "medium", "high", "xhigh", "max")

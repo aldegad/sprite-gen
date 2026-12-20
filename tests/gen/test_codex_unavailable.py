@@ -254,13 +254,13 @@ def test_the_environment_answers_before_the_saved_choice(monkeypatch, capsys):
         gen.resolve_default_provider()
 
 
-def test_a_codex_that_can_run_reads_no_choice(tmp_path, monkeypatch, made):
+def test_a_settings_file_that_cannot_be_read_stops_a_call_that_names_no_provider(monkeypatch):
+    """The saved order says which provider comes first, so it is read before codex is asked: a file that cannot be read
+    is refused, not taken for one with nothing saved."""
     path = preferences.settings_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("not json", encoding="utf-8")  # a broken settings file is read only when the choice is needed
-    monkeypatch.setattr(gen, "_codex_available", lambda: (True, ""))
-    assert gen.resolve_default_provider() == ("codex", None)
-    _codex_down(monkeypatch)
+    path.write_text("not json", encoding="utf-8")
+    monkeypatch.setattr(gen, "_codex_available", lambda: pytest.fail("no provider is asked before the order is known"))
     with pytest.raises(SystemExit, match="invalid preferences"):
         gen.resolve_default_provider()
 
