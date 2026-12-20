@@ -18,7 +18,7 @@ from pathlib import PurePath
 from typing import Any
 
 from sprite_gen.cloud import session as cloud_session
-from sprite_gen.gen import address, anthropic_api, codex_provider, higgsfield, openai_provider, xai
+from sprite_gen.gen import address, anthropic_api, codex_provider, gemini_provider, higgsfield, openai_provider, xai
 from sprite_gen.gen.base import LOGINS_ENV, PROVIDER_CLOUD
 from sprite_gen.gen.video import clip_provider
 from sprite_gen.util.console import utf8_streams
@@ -26,15 +26,15 @@ from sprite_gen.util.console import utf8_streams
 KIND = "sprite-gen-capabilities"
 
 # The providers each verb may call over HTTP (`address.PROVIDERS`); a verb not named calls none. `gen`, `gen-set`
-# and `logo` reach OpenAI by `--provider openai`, xAI by `--provider grok` and Higgsfield's API by `--provider
+# and `logo` reach OpenAI by `--provider openai`, xAI by `--provider grok`, Gemini by `--provider gemini` and Higgsfield's API by `--provider
 # higgsfield` on its key (codex, `agy` and the `higgsfield` CLI run on their own logins, `base.logins_on`); `curation`
 # reaches xAI by its reroll and in-between buttons (codex or grok); `video` and `video-resume` reach xAI, or
 # Higgsfield by `--provider higgsfield`; `video-set` makes each clip with `video` (`--video-provider`) and checks a
 # side view's facing on Grok. `video-extend` and `video-edit` are Grok's alone.
 PROVIDER_CALLS: dict[str, tuple[str, ...]] = {
-    "gen": (address.OPENAI, address.XAI, address.HIGGSFIELD),
-    "gen-set": (address.OPENAI, address.XAI, address.HIGGSFIELD),
-    "logo": (address.OPENAI, address.XAI, address.HIGGSFIELD),
+    "gen": (address.OPENAI, address.XAI, address.HIGGSFIELD, address.GEMINI),
+    "gen-set": (address.OPENAI, address.XAI, address.HIGGSFIELD, address.GEMINI),
+    "logo": (address.OPENAI, address.XAI, address.HIGGSFIELD, address.GEMINI),
     "pixel-draw": (address.ANTHROPIC,),
     "curation": (address.XAI,),
     "video": (address.XAI, address.HIGGSFIELD),
@@ -51,7 +51,8 @@ NO_PURCHASE = frozenset({"video-resume"})
 # variable and no address variable, only the origin `sprite-gen login` signs in at.
 CLOUD_CALLS: dict[str, bool] = {"gen": True, "anim": True, "login": False, "whoami": False, "pull": False}
 KEY_ENVS = {address.OPENAI: openai_provider.AUTH_ENV, address.XAI: xai.AUTH_ENV,
-            address.ANTHROPIC: anthropic_api.AUTH_ENV, address.HIGGSFIELD: higgsfield.CREDENTIALS_ENV}
+            address.ANTHROPIC: anthropic_api.AUTH_ENV, address.HIGGSFIELD: higgsfield.CREDENTIALS_ENV,
+            address.GEMINI: gemini_provider.AUTH_ENV}
 # A key that may also be given as two variables, its id and its secret: Higgsfield's `Key <id>:<secret>`.
 KEY_ENV_PAIRS = {address.HIGGSFIELD: (higgsfield.KEY_ID_ENV, higgsfield.KEY_SECRET_ENV)}
 # Argument types by name; any other is its parsing function's name without `_` and `parse_` (`_parse_grid`: grid).

@@ -1,14 +1,13 @@
 # `sprite-gen gen` — provider-backed image generation (engine SSoT)
 
-> Owns: `sprite-gen gen` / `gen-set`: providers, default resolution and what a default codex that cannot run turns into, the Codex home a codex call runs on (`CODEX_HOME`, an account pool's account, `~/.codex`) and the one move of a call refused for its usage limit, the model a codex generation runs on (its driver) and the model codex reads a picture on, transparency strategy per provider, the billed knobs (`--quality`, `--resolution`), Higgsfield's two routes (its CLI login, then its API key), Antigravity on the `agy` CLI login and the terms it runs under, where every direct provider call goes (`SPRITE_GEN_<PROVIDER>_BASE_URL`) and turning subscription logins off (`SPRITE_GEN_LOGINS`), when a refused provider request is sent again (every direct provider call), row usage · Index: [docs/README.md](README.md)
+> Owns: `sprite-gen gen` / `gen-set`: providers, default resolution, the provider order and what a default codex that cannot run turns into, what a `--mask` means and who takes one, the Codex home a codex call runs on (`CODEX_HOME`, an account pool's account, `~/.codex`) and the one move of a call refused for its usage limit, the model a codex generation runs on (its driver) and the model codex reads a picture on, transparency strategy per provider, the billed knobs (`--quality`, `--resolution`), Higgsfield's two routes (its CLI login, then its API key), Antigravity on the `agy` CLI login and the terms it runs under, Nano Banana 3 on the Gemini API, where every direct provider call goes (`SPRITE_GEN_<PROVIDER>_BASE_URL`) and turning subscription logins off (`SPRITE_GEN_LOGINS`), when a refused provider request is sent again (every direct provider call), row usage · Index: [docs/README.md](README.md)
 
 Generation is a first-class engine module (`sprite_gen/gen/`). One call = a prompt (+ optional reference images) → one **verified** PNG on
 disk, with an optional transparent output whose strategy is decided per provider
 (native alpha or deterministic chroma keying).
 
-Providers are the backends the maintainer uses day to day. Others (Gemini,
-OpenRouter, fal, BytePlus, …) are absent because nobody here uses them, not because
-of a design objection; a contributed provider is welcome when its author will keep
+Providers are the backends the maintainer uses day to day. Others (OpenRouter,
+fal, BytePlus, …) are absent because nobody here uses them, not because of a design objection; a contributed provider is welcome when its author will keep
 maintaining it ([#37](https://github.com/aldegad/sprite-gen/issues/37)). A backend
 whose terms forbid reaching a subscription login from third-party software is not
 added, however it is invoked. Antigravity was declined on that ground
@@ -23,6 +22,7 @@ running its own CLI from another program
 | `openai` | direct Images `/v1/images/generations` or `/v1/images/edits` | `OPENAI_API_KEY` | **billed per call** — for servers and SaaS | inline base64 decoded and published as a verified PNG | **`native`** — `background: transparent` returns a real alpha channel |
 | `higgsfield` | the official `higgsfield` CLI, or without its login the REST API (`POST /<model>`) | `higgsfield auth login` (preferred) or `HF_API_KEY_ID` + `HF_API_KEY_SECRET` / `HF_CREDENTIALS` | your Higgsfield subscription credits; prepaid API credit, **billed per call**, only on the key route | the finished job's file, downloaded and published as a verified PNG | `chroma` — one answer for every model it runs; generate on a key and matte it out |
 | `antigravity` | the official `agy` CLI's `image-generator` subagent (`generate_image`) | the `agy` login, nothing else | your Antigravity plan's quota | the file the subagent's session record names, inside the call's own conversation folder, published as a verified PNG | `chroma` — it saves a JPEG; generate on a key and matte it out |
+| `gemini` | the Gemini API's `/v1beta/interactions`, Nano Banana 3 | `GEMINI_API_KEY` | **billed per call** | inline base64 decoded and published as a verified PNG | **`native`** — `background: transparent` returns a real alpha channel |
 
 The strategy is declared **once**, on the adapter (`Provider.transparency`), and is
 the only place that says what a backend can do. See
@@ -61,6 +61,10 @@ user chose it**:
 - every call it does make prints one stderr line naming the charge *before* the
   request leaves.
 
+`gemini` keeps the same rule ([Gemini API](#gemini-api--nano-banana-3)): it runs when named, or
+where the user put it themselves (`SPRITE_GEN_DEFAULT_PROVIDER`, a provider order), and no
+question offers it.
+
 If you are one person generating sprites, use `codex` or `grok`. `higgsfield` runs
 the way `grok` does: on its CLI login first and on its key only without one
 ([Higgsfield](#higgsfield--its-cli-login-first-its-api-key-without-one)). It is not the
@@ -76,14 +80,18 @@ saved (`sprite-gen defaults save --kind image --image-provider antigravity`,
 `--provider` is **optional**. When omitted, the backend is resolved by a fixed
 precedence:
 
-1. **`SPRITE_GEN_DEFAULT_PROVIDER`** env var (`codex`, `grok`, `openai`, `higgsfield` or `antigravity`) — the user override.
-   An unknown value fails loud.
-2. **`codex`** — the hard default (GPT `image_gen`).
+1. **`SPRITE_GEN_DEFAULT_PROVIDER`** env var (a provider's name) — one provider. An unknown
+   value fails loud.
+2. **`SPRITE_GEN_PROVIDER_ORDER`** env var — a [provider order](#provider-order). Set together
+   with the variable above, the call stops naming both.
+3. **The saved provider order** (`sprite-gen defaults save --provider-order …`), unless
+   `SPRITE_GEN_CODEX_UNAVAILABLE` is set: that variable means codex, then its choice.
+4. **`codex`** — the hard default (GPT `image_gen`).
 
 A resolved default of `codex` that cannot run here turns into what the user chose
-for that ([below](#when-codex-cannot-run--ask-or-what-you-chose)). The grok default
-(`SPRITE_GEN_DEFAULT_PROVIDER=grok`) has no reverse fallback — a down grok fails
-loud at generation time.
+for that ([below](#when-codex-cannot-run--ask-or-what-you-chose)). Any other provider
+`SPRITE_GEN_DEFAULT_PROVIDER` names (`SPRITE_GEN_DEFAULT_PROVIDER=grok`) has no
+fallback — down, it fails loud at generation time.
 
 An **explicit `--provider`** is always honored verbatim — it is never overridden by
 the choice below. An explicitly named provider that is down fails loud (the provider
@@ -92,8 +100,48 @@ exit 1), preserving the operator's stated intent.
 
 Every generation reports which backend actually ran: `provider` (the real
 backend), `provider_resolved_from` (`explicit` / `SPRITE_GEN_DEFAULT_PROVIDER` /
-`hard-default` / `fallback-from-codex`), and `provider_fallback` when a default
-codex that could not run was switched to the provider chosen for that.
+`SPRITE_GEN_PROVIDER_ORDER` / `saved-provider-order` / `hard-default` /
+`fallback-from-<the first provider of the order>`), and `provider_fallback` when a
+default that could not run was switched to the next.
+
+### Provider order
+
+```bash
+sprite-gen defaults show            # its `revision` is the next line's
+sprite-gen defaults save --provider-order codex,antigravity --expected-revision REVISION
+sprite-gen defaults clear --setting provider_order --expected-revision REVISION
+```
+
+A saved order is for calls that name no provider: the first provider of it that can run
+here makes the picture. **With none saved nothing changes: a call runs on codex, and a
+codex that cannot run asks at once (exit 75).**
+
+- **"Cannot run" is two things**, found before anything is drawn or billed: the provider
+  is not signed in (no login, or no key), or what it may use is used up (the codex usage
+  limit, Antigravity's quota, an OpenAI key's spent credit or limit, the Gemini API's
+  prepaid credit or daily quota, a Higgsfield API balance). Each adapter raises
+  `base.ProviderCannotRun` for these. **Any other failure ends the call where it is**: a
+  refused prompt, a flag that provider does not take, a login that cannot be read, a
+  timeout. Higgsfield on its CLI login does not say "out of credits" in a way that is
+  documented, so a refused create there is such a failure.
+- **Each switch is one stderr line**: who could not run and why, who runs now, whose order
+  it was. A provider billed per call prints its charge line as always. The report keeps
+  `provider_fallback`, with `tried` (each provider and why) where more than one could not run.
+- **After the last one the call asks**, as below (exit 75). The line's JSON then also holds
+  `tried`, and `choices` leaves those out.
+- **What may be in it**: every provider here, each once. `openai` and `gemini` bill every
+  call, and `grok`, `codex` and `higgsfield` can bill a key when that is how they are signed
+  in: they run from an order because you put them there. `cloud` is refused by name: each
+  still's price is asked and confirmed, so it runs only when `--provider cloud` names it.
+- **It replaces `--codex-unavailable`.** Both say what comes after codex, so saving one
+  removes the other. A saved `--codex-unavailable antigravity` is read as
+  `codex,antigravity`, then the question; `ask`, or nothing saved, as codex alone.
+- `--provider` reads no order: the named provider runs or fails.
+- **Guided image requests** name their provider themselves from the saved image provider.
+  To have them follow the order too, save `order` as that provider:
+  `sprite-gen defaults save --kind image --image-provider order --expected-revision REVISION`.
+  The guide then checks the access of the first one that can run, and the pipeline's
+  `image_provider` is `order`: call `gen` with no `--provider`.
 
 ## Codex accounts from an account pool
 
@@ -137,7 +185,7 @@ What happens then is the user's choice, one of four:
 
 | Choice | What a call that names no provider does |
 |---|---|
-| `ask` (the default) | Nothing is generated. One stderr line `sprite-gen ask codex-unavailable: {…}` and **exit 75**: the line's JSON holds `cause`, `reason` (the reading's own words), `question`, and `choices` — the flag that runs each answer (`--provider openai`, `--provider grok`, `--provider antigravity`; `video-set`: `--still-provider …`), `stop` null. The agent asks the user ([SKILL](../SKILL.md#when-codex-cannot-run--exit-75)). |
+| `ask` (the default) | Nothing is generated. One stderr line `sprite-gen ask codex-unavailable: {…}` and **exit 75**: the line's JSON holds `cause`, `reason` (the reading's own words), `question`, and `choices` — the flag that runs each answer (`--provider openai`, `--provider grok`, `--provider antigravity`; `video-set`: `--still-provider …`), `stop` null. With a [provider order](#provider-order) it comes after the last provider. The agent asks the user ([SKILL](../SKILL.md#when-codex-cannot-run--exit-75)). |
 | `grok` | Runs on grok. One stderr line says codex could not run, why, and whose choice grok was; the report keeps `provider_fallback` (`from`, `to`, `cause`, `reason`, `default_source`, `chosen_by`). |
 | `openai` | Runs on the OpenAI API, billed per call: the same switch line and `provider_fallback`, and the charge line every `openai` call prints. |
 | `antigravity` | Runs on the `agy` CLI login: the same switch line and `provider_fallback`. A flag it does not take (`--quality`, `--resolution`, `--facing` with `--ref`, `--alpha-mode native`, a fourth `--ref`, a `--model` that `agy models` does not list) is refused by name, as on `--provider antigravity`. |
@@ -473,9 +521,89 @@ higgsfield.
 Not used: `address`, `retry` and `announce_api_billing`, since sprite-gen sends no HTTP request
 here and no key is billed.
 
+## Gemini API — Nano Banana 3
+
+`sprite-gen gen --provider gemini` → `GeminiProvider` → `sprite_gen/gen/gemini_provider.py`.
+One `POST /v1beta/interactions` on `GEMINI_API_KEY` with the model `gemini-nano-banana-3`,
+as [Google documents it](https://aistudio.google.com/docs/image-generation) (read
+2026-12-21). It is **billed per call**, and the model has no free tier: a key whose project
+has no billing, or whose prepaid credit is spent (HTTP 402 `payment_required`), draws
+nothing.
+
+Checked on the live API (2026-12-21): an edit of two references with a mask, at 1K and `1:1`.
+Transparency, 2K and a picture from words alone are written to Google's documents and not
+yet checked there.
+
+The list price is $0.0336 for a 1K picture and $0.0504 for a 2K one, and the
+input and thinking tokens on top ([pricing](https://aistudio.google.com/docs/pricing),
+2026-12-21); the report's `usage` says what one call used.
+
+It runs only when you chose it: named, or put by you in `SPRITE_GEN_DEFAULT_PROVIDER` or a
+[provider order](#provider-order). A key in the environment changes no route.
+
+| Flag | On the Gemini API |
+|---|---|
+| `--ref` | up to 14, PNG, JPEG or WebP, sent in the order given |
+| `--mask` | the first `--ref` tagged `base_image`, the mask `mask` ([masks](#--mask--what-of-the-first-reference-may-change)) |
+| `--aspect-ratio` | `1:1` `1:4` `1:8` `2:3` `3:2` `3:4` `4:1` `4:3` `4:5` `5:4` `8:1` `9:16` `16:9` `21:9`; with none, the API's own: the input picture's shape, else square |
+| `--resolution` | `1k` (the API's default) or `2k` |
+| `--transparent` | `native` (`background: transparent`); with a `--ref`, `chroma`, as on every native provider |
+| `--quality`, `--size`, `--model` (another) | refused before the call |
+| `--facing` with `--ref` | refused before the call: no vision call here. `logo` marks its text check `unverified` |
+
+`store: false` goes with every request, so Google keeps no copy of it for later
+retrieval. The API keeps one by default. The report's `extra` holds `auth_source`
+(`GEMINI_API_KEY`), `transport` (`gemini-api`), `usage` and what was asked. Keep the key
+in your secret store and hand it to the one command that needs it
+(`GEMINI_API_KEY=… sprite-gen gen …`, or your store's own "run with" command): sprite-gen
+reads it from the environment at call time and writes it nowhere.
+
+| Reused from the engine | For |
+|---|---|
+| `base.env_api_key`, `announce_api_billing`, `publish_png`, `GEN_TIMEOUT_SECONDS` | the key, the charge line, publishing the picture, the time limit |
+| `base.read_reference` (taken out of the openai and grok adapters, which now call it) | reading a `--ref` |
+| `gen.edit_mask` | the mask, sent as it is |
+| `address.url`, `xai.http_json`, `retry.ask`, `refusal.read`, `said` | the address, the transport, what is sent again, refusal lines with the key masked |
+
+Written new: `gemini_provider.request_body` (the documented request), `_pictures` (the
+pictures of the answer's `model_output` steps, not those of its thinking; the last is
+published) and the adapter itself.
+
+## `--mask` — what of the first reference may change
+
+```bash
+sprite-gen gen --provider gemini --ref desk.png --ref mug.png --mask mask.png \
+  --prompt "Replace only the mug in the first image with the one of the second …" --out out.png
+```
+
+**One meaning on every provider**: an opaque black and white picture of the first `--ref`'s
+size, **white (brightness 128 and over) where that picture may change, black where it is
+kept**. The adapter turns it into its own service's form. Refused before anything is sent:
+a mask with no `--ref`, of another size, with no white, or with transparent pixels (a mask
+made for OpenAI marks the change by transparency and could be read here as its opposite).
+The report keeps `extra.mask` (`path`, `sha256`, `editable_pct`).
+
+| Provider | `--mask` | Does it bind the model? |
+|---|---|---|
+| `gemini` | sent as it is, tagged `mask` | documented as a hard mask: edits are restricted to the white, black stays. The first `--ref` must be at least 512 px on each side, at most 8:1 and within the API's 2K budget |
+| `higgsfield` | on the CLI login with `--model nano_banana_3`: uploaded with `higgsfield upload create`, then `--mask` | the same model. Every other Higgsfield model is refused: several declare a mask, and none documents which side is redrawn. The API key route has no mask |
+| `openai` | as a PNG whose transparent part is what may change (`images/edits` `mask`) | **no**: OpenAI calls it guidance the model may not follow to its exact shape. Expect the kept part to be redrawn |
+| `codex`, `grok`, `antigravity` | refused by name | their picture tools take none. Say in the prompt what may change and what stays |
+| `cloud` | refused by name | |
+
+- Give `--aspect-ratio` the base picture's own shape, or the result will not lie over it.
+- A service may blend the edge of a mask and encode the whole picture again. Where the kept
+  part must be exact to the pixel, paste it back from the base.
+- Draw the mask wider than the thing replaced when the new thing may be larger.
+
+| Reused | Written new |
+|---|---|
+| `util.light_mask.read` (taken out of `breathe`'s `--hold-mask` family, which now calls it): light is 128 and over, as everywhere in the engine | `gen.edit_mask`: the checks against the first `--ref`, which no other mask has |
+| each adapter's own request | `openai_provider.alpha_mask`; `higgsfield._cli_upload` |
+
 ## Provider addresses
 
-sprite-gen calls four providers over HTTP itself, with no SDK. Each provider's calls go
+sprite-gen calls five providers over HTTP itself, with no SDK. Each provider's calls go
 to one base address, and one environment variable replaces it. The variable is read
 when each request is made, not at import, so a process that sets or changes it after
 importing the engine is followed. Unset, empty or blank is the documented address, as
@@ -488,6 +616,7 @@ fragment, or the call stops naming the variable.
 | xAI | `SPRITE_GEN_XAI_BASE_URL` | `https://api.x.ai/v1` | `gen --provider grok` images and edits, its vision checks, the video facing check, `video` / `video-extend` / `video-edit` requests and polls, `video-resume` polls, the clip's download |
 | Anthropic | `SPRITE_GEN_ANTHROPIC_BASE_URL` | `https://api.anthropic.com/v1` | `pixel-draw` messages, Message Batches, a batch's results file |
 | Higgsfield | `SPRITE_GEN_HIGGSFIELD_BASE_URL` | `https://api.higgsfield.ai` | on its API key only: `gen --provider higgsfield` and `video --provider higgsfield` uploads, requests and polls, `video-resume --provider higgsfield` polls, the result's download |
+| Gemini | `SPRITE_GEN_GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta` | `gen --provider gemini` images and edits |
 
 The value is the API root with its version path, as the default is (Higgsfield's has none): a request for
 `/images/generations` goes to `<value>/images/generations` with the same method,
@@ -528,7 +657,7 @@ the order as before; any other value stops the call naming the variable.
 | codex (`gen --provider codex`, its vision checks) | `codex login status`, then `codex exec` | not usable: `codex login status` is not run; a default codex [asks, or runs what you chose](#when-codex-cannot-run--ask-or-what-you-chose), naming `SPRITE_GEN_LOGINS=off`; `--provider codex` stops |
 | Higgsfield (`gen` / `video` / `video-resume --provider higgsfield`) | `higgsfield account status` first; `HF_API_KEY_ID` + `HF_API_KEY_SECRET` or `HF_CREDENTIALS` only without a login | the key; `higgsfield` is not run |
 | Antigravity (`gen --provider antigravity`) | `agy models`, then `agy -p` | not usable: `agy` is not run, and the call stops naming `SPRITE_GEN_LOGINS=off` |
-| OpenAI (`gen --provider openai`) | the key; it has no login | the same |
+| OpenAI (`gen --provider openai`), Gemini (`gen --provider gemini`) | the key; there is no login | the same |
 
 Each key keeps its own rule either way: set but empty is refused naming it, and a
 missing key stops the call naming the key (and, with `off`, the variable). A login
@@ -536,7 +665,7 @@ that is there is never traded for the key while logins are on.
 
 ## A refused request sent again
 
-One rule for every direct provider call — the OpenAI and Grok image calls here, the
+One rule for every direct provider call — the OpenAI, Grok and Gemini image calls here, the
 facing check, the clip request and polls of the video verbs (docs/video.md), the
 Anthropic transport of `pixel-draw` (docs/pixel-draw.md), and Higgsfield on its key
 (429, its documented "nothing created or charged") — in `sprite_gen/gen/retry.py`:
@@ -548,15 +677,16 @@ Anthropic transport of `pixel-draw` (docs/pixel-draw.md), and Higgsfield on its 
 
 ```bash
 sprite-gen gen \
-  [--provider codex|grok|openai|higgsfield|antigravity] # optional; default = SPRITE_GEN_DEFAULT_PROVIDER env → codex; a codex that cannot run asks (exit 75) or runs what you chose for that. openai bills per call; higgsfield on its key does
+  [--provider codex|grok|openai|higgsfield|antigravity|gemini] # optional; default = SPRITE_GEN_DEFAULT_PROVIDER env → your provider order → codex; when none can run it asks (exit 75). openai and gemini bill per call; higgsfield on its key does
   --prompt "…"            # or --prompt-file PROMPT.txt
   --out DEST.png \
-  [--ref REF.png ...]     # repeatable; Grok accepts up to five references, openai up to sixteen, higgsfield what the model declares, antigravity up to three
+  [--ref REF.png ...]     # repeatable; Grok accepts up to five references, openai up to sixteen, higgsfield what the model declares, antigravity up to three, gemini up to 14
+  [--mask MASK.png]       # openai, gemini, higgsfield with --model nano_banana_3: white = what of the first --ref may change
   [--transparent [--alpha-mode auto|native|chroma] [--chroma-key magenta|green]] \
   [--white-check CHECK.png] \
-  [--aspect-ratio 1:1]    # every provider but codex (ignored), e.g. 1:1 or 16:9; grok single-ref edits inherit the source ratio; openai maps it to a gpt-image size; higgsfield sends it when the model takes it; antigravity takes seven ratios
+  [--aspect-ratio 1:1]    # every provider but codex (ignored), e.g. 1:1 or 16:9; grok single-ref edits inherit the source ratio; openai maps it to a gpt-image size; higgsfield sends it when the model takes it; antigravity takes seven ratios, gemini fourteen
   [--quality low|medium|high|xhigh|max|auto] # billed effort; openai takes the range, grok takes auto/low/medium, higgsfield what the model declares
-  [--resolution 1k|1.5k|2k]  # grok output-size tier, priced with --quality; higgsfield sends it when the model takes it
+  [--resolution 1k|1.5k|2k]  # grok output-size tier, priced with --quality; higgsfield sends it when the model takes it; gemini 1k or 2k
   [--size WIDTHxHEIGHT]   # openai only: an exact size up to 3840x2160 (sides multiples of 16, ratio 1:3 to 3:1); every other provider refuses it
   [--model ID]            # grok and openai: the image model; higgsfield: a CLI job type on the login, a documented endpoint on the key; codex and antigravity: the driver model for this call
   [--layout-guide [figure]]  # attach the one-slot figure layout guide (bare flag)
@@ -603,6 +733,7 @@ capability, declared in its adapter:
 | `openai` | `auto` `low` `medium` `high` `xhigh` `max` | refused — a gpt-image `size` comes from `--aspect-ratio` |
 | `higgsfield` | what the model declares (`gpt_image_2_6`: all six; `xai/grok-imagine-image-2.0` on the key: `low` `medium`) | what the model declares (`gpt_image_2_6`: `1k` `2k`; on the key `1k` `2k`) |
 | `antigravity` | refused — `generate_image` has none | refused |
+| `gemini` | refused — the model has none | `1k` `2k` |
 
 - **Omitted = the provider's own default.**
 - **A level a provider cannot honour fails before the call.** It is never dropped
@@ -622,10 +753,10 @@ strategy it can execute, and `--alpha-mode auto` (the default) follows it:
 
 | Strategy | Who | What happens | Refused when |
 |---|---|---|---|
-| `native` | `codex` (**first choice**), `openai` (`background: transparent`) | On codex the transport prompt asks image_gen for a genuinely transparent background; on openai the request carries `background: transparent` with `output_format: png`, which the API answers with a real alpha channel. Either way the decoded PNG's alpha is **measured**: no alpha band or `alpha_zero_pct: 0.0` refuses to publish, RGB under alpha 0 is scrubbed, partial alpha (1–254) is left as produced and reported as `partial_alpha_pct`. | The model drew a checkerboard / flat background (RGB image) — nothing can recover alpha from that, so the run fails instead of silently keying. |
+| `native` | `codex` (**first choice**), `openai` and `gemini` (`background: transparent`) | On codex the transport prompt asks image_gen for a genuinely transparent background; on openai the request carries `background: transparent` with `output_format: png`, which the API answers with a real alpha channel. Either way the decoded PNG's alpha is **measured**: no alpha band or `alpha_zero_pct: 0.0` refuses to publish, RGB under alpha 0 is scrubbed, partial alpha (1–254) is left as produced and reported as `partial_alpha_pct`. | The model drew a checkerboard / flat background (RGB image) — nothing can recover alpha from that, so the run fails instead of silently keying. |
 | `chroma` | `grok`, `higgsfield` and `antigravity` (only option), `codex` with `--alpha-mode chroma` | Generate on a `#FF00FF` (or `#00FF00`) background — pick the key by subject colour (magenta subjects → green key) — and matte it out. Gradients and texture within that chroma family are supported. | `alpha_zero_pct: 0.0` after keying, nothing of the picture left (99.9 % or more keyed), or stale RGB under alpha 0; and, before keying, a background painted as a transparency checkerboard or in a colour with no chroma (below). |
 
-- **`auto` steps down to `chroma` when `--ref` is attached**, on either native provider. The decision is made before
+- **`auto` steps down to `chroma` when `--ref` is attached**, on every native provider. The decision is made before
   the model runs, printed to stderr, and recorded as `alpha.strategy_source:
   "refs-attached"` (`provider-default` / `explicit` otherwise). `--alpha-mode native`
   still forces native alpha with refs — and fails loud on an RGB result.

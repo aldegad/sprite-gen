@@ -52,7 +52,11 @@ from PIL import Image, UnidentifiedImageError
 
 from . import address, refusal, retry, xai
 from .base import (
+    CAUSE_LOGIN,
+    CAUSE_USAGE,
     LOGINS_ENV,
+    LOGINS_OFF,
+    ProviderCannotRun,
     announce_api_billing,
     env_api_key,
     logins_on,
@@ -99,10 +103,17 @@ POLICY_STATUS = "nsfw"
 ENDED_STATUSES = ("failed", POLICY_STATUS, "canceled", "cancelled")
 
 # The media a request carries, by role, and the flag of sprite-gen's that gives each.
-ROLE_REFS, ROLE_START, ROLE_END = "refs", "start", "end"
+ROLE_REFS, ROLE_START, ROLE_END, ROLE_MASK = "refs", "start", "end", "mask"
 # CLI parameter -> (role, the binary's flag for it). The binary uploads a local path given to one of these.
 CLI_MEDIA = {"image_references": (ROLE_REFS, "--image-references"), "start_image": (ROLE_START, "--start-image"),
              "end_image": (ROLE_END, "--end-image")}
+# The one medium the binary has no flag to upload for: `--mask` takes a media object, so the mask is uploaded first
+# (`_cli_upload`). Higgsfield documents neither the object nor which side of a mask is redrawn, and the services behind
+# its models differ in that, so a mask goes only to the models whose own maker documents it: Nano Banana 3, "White
+# pixels (> 127) are editable; black pixels (<= 127) remain preserved" (ai.google.dev, image generation, "Hard
+# mask-based editing", 2026-12-21), the form `GenRequest.mask` has. Any other model declaring `mask` refuses it.
+CLI_MASK = "mask"
+MASK_MODELS = ("nano_banana_3",)
 MEDIA_TYPES = ("image/png", "image/jpeg", "image/webp")
 
 
@@ -261,11 +272,13 @@ def resolve_credential(*, env: Mapping[str, str] | None = None, who: str = "higg
     if key is not None:
         return Credential(AUTH_SOURCE_API_KEY, token=key[0], key_env=key[1])
     if not asks:
-        raise SystemExit(f"{who}: no Higgsfield credential — {LOGINS_ENV}=off reads no `higgsfield` login and no "
-                         f"API key is set.\n  {KEY_HINT}, or unset {LOGINS_ENV} to run on your subscription.")
-    raise SystemExit(f"{who}: no Higgsfield credential — the `higgsfield` CLI is not signed in here (or not "
-                     f"installed: npm install -g @higgsfield/cli) and no API key is set.\n  {LOGIN_HINT} (no per-call "
-                     f"charge), or {KEY_HINT}.")
+        raise ProviderCannotRun(f"{who}: no Higgsfield credential — {LOGINS_ENV}=off reads no `higgsfield` login and no "
+                                f"API key is set.\n  {KEY_HINT}, or unset {LOGINS_ENV} to run on your subscription.",
+                                cause=CAUSE_LOGIN, said=f"{LOGINS_OFF} and no Higgsfield API key is set")
+    raise ProviderCannotRun(f"{who}: no Higgsfield credential — the `higgsfield` CLI is not signed in here (or not "
+                            f"installed: npm install -g @higgsfield/cli) and no API key is set.\n  {LOGIN_HINT} (no "
+                            f"per-call charge), or {KEY_HINT}.", cause=CAUSE_LOGIN,
+                            said="no higgsfield login and no API key")
 
 
 def rejected_fix(credential: Credential) -> str:
@@ -324,7 +337,9 @@ def model_spec(credential: Credential, model: str, kind: str, *, who: str) -> Sp
         raise SystemExit(f"{who}: {model} is a {declared_kind} model, not an {kind} model; name a "
                          f"{kind} model (`higgsfield model list --{kind}`)")
     media = {role: name for name, (role, _flag) in CLI_MEDIA.items() if name in params}
-    rest = {name: entry for name, entry in params.items() if name not in CLI_MEDIA and name != "prompt"}
+    if CLI_MASK in params and model in MASK_MODELS:
+        media[ROLE_MASK] = CLI_MASK
+    rest = {name: entry for name, entry in params.items() if name not in (*CLI_MEDIA, CLI_MASK, "prompt")}
     return Spec(model, kind, rest, media, TRANSPORT_CLI)
 
 
@@ -621,6 +636,23 @@ def _finish(credential: Credential, job_id: str, kind: str, *, model: str | None
                elapsed_seconds=time.monotonic() - started)
 
 
+def _cli_upload(path: Path, *, deadline: float, who: str) -> str:
+    """A local picture uploaded through the binary: its media id. Nothing is bought by it."""
+    try:
+        done = _cli(["upload", "create", str(path), "--json"],
+                    timeout=max(1.0, min(CLI_TIMEOUT_SECONDS, deadline - time.monotonic())))
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SystemExit(f"{who}: `higgsfield upload create` did not answer ({exc}); nothing was bought") from exc
+    try:
+        media_id = json.loads(done.stdout)["id"] if done.returncode == 0 else None
+    except (json.JSONDecodeError, KeyError, TypeError):
+        media_id = None
+    if not (isinstance(media_id, str) and media_id):
+        raise SystemExit(f"{who}: `higgsfield upload create` gave no media id for {path.name}: {_said(done)}; nothing "
+                         "was bought")
+    return media_id
+
+
 def _cli_create(spec: Spec, prompt: str, params: Mapping[str, Any], media: Mapping[str, list[Path]], *,
                 deadline: float, who: str) -> str:
     # `--name=value` throughout: a prompt or a path that starts with `-` stays a value.
@@ -629,6 +661,9 @@ def _cli_create(spec: Spec, prompt: str, params: Mapping[str, Any], media: Mappi
     for name, (role, flag) in CLI_MEDIA.items():
         if spec.media.get(role) == name:
             args += [f"{flag}={path}" for path in media.get(role) or []]
+    for path in media.get(ROLE_MASK) or []:
+        args.append(f"--{CLI_MASK}=" + json.dumps({"id": _cli_upload(path, deadline=deadline, who=who),
+                                                  "type": "media_input"}))
     try:
         done = _cli([*args, "--json"], timeout=max(1.0, min(CLI_TIMEOUT_SECONDS, deadline - time.monotonic())))
     except subprocess.TimeoutExpired as exc:
@@ -690,7 +725,10 @@ def _api_create(credential: Credential, spec: Spec, prompt: str, params: Mapping
                                  headers={"Idempotency-Key": str(uuid.uuid4())})
     request_id = reply.get("request_id") if isinstance(reply, dict) else None
     if status not in (200, 201, 202) or not isinstance(request_id, str) or not request_id:
-        raise SystemExit(_refused_line(who, "generation request refused", status, reply, sends, credential))
+        line = _refused_line(who, "generation request refused", status, reply, sends, credential)
+        if status == 403:  # "Insufficient balance": nothing was created
+            raise ProviderCannotRun(line, cause=CAUSE_USAGE, said="the Higgsfield API balance is spent")
+        raise SystemExit(line)
     return request_id
 
 

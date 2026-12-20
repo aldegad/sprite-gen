@@ -5,8 +5,9 @@ Single source of truth for provider-backed image generation: codex (`image_gen`,
 the ChatGPT login; an API-key login bills per call and says so), grok (Imagine, the
 Grok login; XAI_API_KEY only without one, billed per call and said), openai
 (Images REST, OPENAI_API_KEY), higgsfield (the `higgsfield` CLI login; its REST
-API key only without one, billed per call and said; `higgsfield_provider`) and
-antigravity (the `agy` CLI login, nothing else; `antigravity_provider`).
+API key only without one, billed per call and said; `higgsfield_provider`),
+antigravity (the `agy` CLI login, nothing else; `antigravity_provider`) and gemini
+(Nano Banana 3 on the Gemini API, GEMINI_API_KEY, billed per call; `gemini_provider`).
 One call = prompt (+ optional refs) -> one verified raw PNG, with an optional
 deterministic transparent chroma post-process. The general `image-gen` skill is a
 thin shuttle over `sprite-gen gen`.
@@ -22,9 +23,10 @@ cannot run (`codex_unavailable_choice`), or the user made it their own default
 (SPRITE_GEN_DEFAULT_PROVIDER=openai, or a saved image provider; 2026-12-18). It is
 never the hard default, never offered by the guided flow's question, and never
 reached unasked. Having OPENAI_API_KEY in the environment changes no route by itself.
+gemini keeps the same rule: named, or put in a default or a provider order by the user.
 
 Transparency is a per-provider strategy (`Provider.transparency`, declared once
-in each adapter): codex `image_gen` and openai (`background: transparent`) return a
+in each adapter): codex `image_gen`, openai and gemini (`background: transparent`) return a
 genuinely transparent PNG when asked (`native`), grok Imagine cannot and is keyed
 out of a chroma background (`chroma`), as are higgsfield, whatever model it runs,
 and antigravity, which saves a JPEG.
@@ -37,11 +39,12 @@ not in `PROVIDERS`, so it is never a default, never a provider of `gen-set`, `lo
 provider above reads no cloud sign-in and calls no cloud.
 
 CLI:
-    sprite-gen gen --provider codex|grok|openai|higgsfield|antigravity --prompt "..." --out DEST.png
+    sprite-gen gen --provider codex|grok|openai|higgsfield|antigravity|gemini --prompt "..." --out DEST.png
         [--ref REF.png ...] [--transparent [--alpha-mode auto|native|chroma]
         [--chroma-key magenta|green]] [--white-check CHECK.png] [--model ID]
         [--aspect-ratio 1:1] [--quality low|medium|high|xhigh|max|auto]
-        [--resolution 1k|1.5k|2k] [--size WIDTHxHEIGHT (openai)] [--layout-guide [figure]]
+        [--resolution 1k|1.5k|2k] [--size WIDTHxHEIGHT (openai)]
+        [--mask MASK.png (openai, higgsfield)] [--layout-guide [figure]]
         [--report REPORT.json] [--keep-session]
     sprite-gen gen --provider cloud --prompt "..." --out DEST.png [--character SLUG] [--ref CLOUD_STILL.png]
         [--transparent] [--chroma-key green|magenta] [--direction VIEW] [--aspect-ratio 1:1] [--quality ...]
@@ -56,12 +59,14 @@ import os
 import shutil
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
 from sprite_gen.frames import extract as extract_mod
 from sprite_gen.frames.cutout import MAGENTA
 from sprite_gen.spec.runio import atomic_write_text
+from sprite_gen.util import light_mask
 from sprite_gen.util.cli_kwargs import namespace_from_kwargs
 from sprite_gen.video import body_plan as body_mod
 from sprite_gen.video.body_plan import Body
@@ -73,10 +78,12 @@ from . import facing as facing_mod
 from . import handedness as handed_mod
 from . import prompt_parts
 from .base import (
+    CAUSE_LOGIN,
     CODEX_UNAVAILABLE_EXIT,
     PROVIDER_ANTIGRAVITY,
     PROVIDER_CLOUD,
     PROVIDER_CODEX,
+    PROVIDER_GEMINI,
     PROVIDER_GROK,
     PROVIDER_HIGGSFIELD,
     PROVIDER_OPENAI,
@@ -89,6 +96,7 @@ from .base import (
     GenResult,
     PROVIDER_SWITCH_WORDS,
     GenTimeoutError,
+    ProviderCannotRun,
     ask_codex_unavailable,
     codex_unavailable_question,
     print_json,
@@ -98,11 +106,14 @@ from .base import (
 from .antigravity_provider import AntigravityProvider
 from .codex_provider import CodexProvider
 from .grok_provider import GrokProvider
+from .higgsfield import MASK_MODELS
 from .higgsfield_provider import HiggsfieldProvider
+from .gemini_provider import GeminiProvider
 from .openai_provider import OpenAIProvider
 from sprite_gen.util.console import utf8_streams
 
-PROVIDERS = (PROVIDER_CODEX, PROVIDER_GROK, PROVIDER_OPENAI, PROVIDER_HIGGSFIELD, PROVIDER_ANTIGRAVITY)
+PROVIDERS = (PROVIDER_CODEX, PROVIDER_GROK, PROVIDER_OPENAI, PROVIDER_HIGGSFIELD, PROVIDER_ANTIGRAVITY,
+             PROVIDER_GEMINI)
 # `--alpha-mode`: `auto` reads the provider's declared strategy (the SSoT);
 # `native` / `chroma` force one. Forcing `native` on a chroma-only provider fails
 # loud — a strategy the backend cannot execute is not a fallback candidate.
@@ -129,6 +140,18 @@ HARD_DEFAULT_PROVIDER = PROVIDER_CODEX
 # 3840x2160). Every other provider sizes from --aspect-ratio or --resolution or not at all, so it refuses the flag
 # instead of dropping it from a paid call.
 EXACT_SIZE_PROVIDERS = (PROVIDER_OPENAI,)
+# `--mask`, what of the first `--ref` may change (`edit_mask`): the providers whose service takes one. The others have
+# no field for it — codex's built-in `image_gen` (its imagegen skill keeps masks to the API path), Grok Imagine (no
+# mask in docs.x.ai's image pages or openapi.json) and agy's `generate_image` (all read 2026-12-21) — so they refuse
+# the flag instead of redrawing the whole picture as if it had been heard.
+MASK_PROVIDERS = (PROVIDER_OPENAI, PROVIDER_HIGGSFIELD, PROVIDER_GEMINI)
+EDIT_MASK_NAME = "edit-mask.png"
+# The provider order (docs/gen.md "Default provider selection"): what a call that names no provider runs on, the first
+# that can. SPRITE_GEN_PROVIDER_ORDER, else the saved one (`sprite-gen defaults save --provider-order`); without
+# either, codex and then the choice above. A provider that bills per call is in it only because the user put it there.
+PROVIDER_ORDER_ENV = "SPRITE_GEN_PROVIDER_ORDER"
+PROVIDER_ORDER_SETTING = "provider_order"
+SAVED_ORDER_SOURCE = "saved-provider-order"
 CODEX_UNAVAILABLE_ENV = "SPRITE_GEN_CODEX_UNAVAILABLE"
 CODEX_UNAVAILABLE_SETTING = "codex_unavailable"
 CODEX_UNAVAILABLE_ASK = "ask"
@@ -245,6 +268,8 @@ def _make_provider(name: str, *, keep_session: bool):
         return GrokProvider()
     if name == PROVIDER_OPENAI:
         return OpenAIProvider()
+    if name == PROVIDER_GEMINI:
+        return GeminiProvider()
     if name == PROVIDER_HIGGSFIELD:
         return HiggsfieldProvider()
     if name == PROVIDER_ANTIGRAVITY:
@@ -309,111 +334,179 @@ def _codex_available() -> tuple[bool, str]:
     return login.source is not None, login.reason
 
 
-def resolve_default_provider() -> tuple[str, dict[str, str] | None]:
-    """Resolve the provider to use when `--provider` is not given.
+@dataclass(frozen=True)
+class ProviderOrder:
+    """The providers a call that names none runs on, the first that can: `source` is the report's
+    `provider_resolved_from` when the first one runs, `chosen_by` who chose what comes after it (a variable's name |
+    `saved` | `default`)."""
 
-    Precedence: SPRITE_GEN_DEFAULT_PROVIDER env > hard default (codex). When the
-    resolved default is codex but codex is not signed in here, it is what the user
-    chose for that (`codex_unavailable`): the question, raised, or the chosen
-    provider with the switch (from/to/cause/reason/default_source/chosen_by).
-    Returns (provider, switch_or_None).
+    providers: tuple[str, ...]
+    source: str
+    chosen_by: str
+    listed: bool = False  # given as an order, not as codex and the choice for when it cannot run
+    alone: bool = False  # one provider the environment names: its failure is the call's, as when --provider names it
 
-    openai comes out of here only as the user's own choice: DEFAULT_PROVIDER_ENV, or
-    the answer for a codex that cannot run. It is never the hard default.
-    """
+
+@dataclass(frozen=True)
+class Tried:
+    """A provider of the order that could not run here."""
+
+    provider: str
+    cause: str
+    reason: str
+
+
+def parse_provider_order(text: str) -> str:
+    """A provider order as it is saved, `codex,antigravity`: providers of `PROVIDERS`, each once, first to last.
+    ValueError says what is wrong with it."""
+    names = [name.strip() for name in text.split(",")]
+    if PROVIDER_CLOUD in names:
+        raise ValueError(f"{PROVIDER_CLOUD} cannot be in a provider order: each still's price is asked and confirmed, so "
+                         f"it runs only when --provider {PROVIDER_CLOUD} names it")
+    unknown = [name for name in names if name not in PROVIDERS]
+    if unknown:
+        raise ValueError(f"{unknown[0]!r} is not a provider; an order is a comma list of {', '.join(PROVIDERS)}")
+    if len(set(names)) != len(names):
+        raise ValueError(f"{text!r} names a provider twice")
+    return ",".join(names)
+
+
+def provider_order() -> ProviderOrder:
+    """The order a call that names no provider runs on. The environment first — one provider (DEFAULT_PROVIDER_ENV) or
+    an order (PROVIDER_ORDER_ENV), not both — then the saved order, then codex and, after it, the choice for when it
+    cannot run (`codex_unavailable_choice`: a provider, or none for `ask`).
+
+    openai, and every other provider that bills per call, is in it only as the user's own choice."""
     configured = os.environ.get(DEFAULT_PROVIDER_ENV, "").strip()
-    if configured:
-        if configured not in PROVIDERS:
-            raise SystemExit(
-                f"gen: {DEFAULT_PROVIDER_ENV}={configured!r} is not a known provider; "
-                f"expected one of {', '.join(PROVIDERS)}"
-            )
-        default, source = configured, DEFAULT_PROVIDER_ENV
-    else:
-        default, source = HARD_DEFAULT_PROVIDER, "hard-default"
+    listed = os.environ.get(PROVIDER_ORDER_ENV, "").strip()
+    if configured and listed:
+        raise SystemExit(f"gen: {DEFAULT_PROVIDER_ENV} names one provider and {PROVIDER_ORDER_ENV} an order; "
+                         "unset one of them")
+    if configured and configured not in PROVIDERS:
+        raise SystemExit(f"gen: {DEFAULT_PROVIDER_ENV}={configured!r} is not a known provider; "
+                         f"expected one of {', '.join(PROVIDERS)}")
+    # Only a codex default has a next provider. A grok default that is down fails loud at generation time rather
+    # than reverse-falling back to codex.
+    if configured and configured != PROVIDER_CODEX:
+        return ProviderOrder((configured,), DEFAULT_PROVIDER_ENV, DEFAULT_PROVIDER_ENV, alone=True)
+    if listed:
+        try:
+            names = parse_provider_order(listed)
+        except ValueError as exc:
+            raise SystemExit(f"gen: {PROVIDER_ORDER_ENV}: {exc}") from exc
+        return ProviderOrder(tuple(names.split(",")), PROVIDER_ORDER_ENV, PROVIDER_ORDER_ENV, listed=True)
+    choice, chosen_by = codex_unavailable_choice()
+    if not configured and chosen_by != CODEX_UNAVAILABLE_ENV:
+        saved = _saved_general().get(PROVIDER_ORDER_SETTING)
+        if saved:
+            return ProviderOrder(tuple(saved.split(",")), SAVED_ORDER_SOURCE, "saved", listed=True)
+    after = () if choice == CODEX_UNAVAILABLE_ASK else (choice,)
+    return ProviderOrder((PROVIDER_CODEX, *after), DEFAULT_PROVIDER_ENV if configured else "hard-default", chosen_by)
 
-    # Only a codex default turns into the user's choice. A grok default that is down
-    # fails loud at generation time rather than reverse-falling back to codex.
-    if default == PROVIDER_CODEX:
-        ok, reason = _codex_available()
-        if not ok:
-            return codex_unavailable("login", reason, default_source=source)
-    return default, None
+
+def _saved_general() -> dict[str, str]:
+    """The saved settings every profile shares (`workflow.preferences`). A file that cannot be read is refused."""
+    # The settings owner imports this package (its catalog names the choices), so it is imported here.
+    from sprite_gen.workflow.preferences import read_settings
+
+    try:
+        return read_settings()["general"]
+    except (ValueError, OSError) as exc:
+        raise SystemExit(f"gen: {exc}") from exc
 
 
 def codex_unavailable_choice() -> tuple[str, str]:
-    """What a default codex that cannot run turns into, and who said so: (choice, `CODEX_UNAVAILABLE_ENV` | `saved`
-    | `default`). The environment first, then the saved preference (`workflow.preferences`, its general settings),
-    then `ask`. Read only when codex cannot run, so a broken settings file stops nothing else."""
+    """What comes after a codex that cannot run where no order is given, and who said so: (choice,
+    `CODEX_UNAVAILABLE_ENV` | `saved` | `default`). The environment first, then the saved preference, then `ask`."""
     configured = os.environ.get(CODEX_UNAVAILABLE_ENV, "").strip()
     if configured:
         if configured not in CODEX_UNAVAILABLE_CHOICES:
             raise SystemExit(f"gen: {CODEX_UNAVAILABLE_ENV}={configured!r} is not a choice; "
                              f"expected one of {', '.join(CODEX_UNAVAILABLE_CHOICES)}")
         return configured, CODEX_UNAVAILABLE_ENV
-    # The settings owner imports this package (its catalog names the choices), so it is imported here.
-    from sprite_gen.workflow.preferences import read_settings
-
-    try:
-        saved = read_settings()["general"].get(CODEX_UNAVAILABLE_SETTING)
-    except (ValueError, OSError) as exc:
-        raise SystemExit(f"gen: {exc}") from exc
+    saved = _saved_general().get(CODEX_UNAVAILABLE_SETTING)
     if saved:
         return saved, "saved"
     return CODEX_UNAVAILABLE_DEFAULT, "default"
 
 
-def codex_unavailable(cause: str, reason: str, *, default_source: str) -> tuple[str, dict[str, str]]:
-    """A default codex that cannot run (`cause` `login` or `usage-limit`, `reason` the reading's words), turned into
-    the user's choice: raises the question (`CodexUnavailableAsk`) for `ask`, else returns the chosen provider and
-    the switch the report keeps as `provider_fallback`."""
-    choice, chosen_by = codex_unavailable_choice()
-    if choice == CODEX_UNAVAILABLE_ASK:
-        raise ask_codex_unavailable(codex_unavailable_question(cause, reason))
-    return choice, {"from": PROVIDER_CODEX, "to": choice, "cause": cause, "reason": reason,
-                    "default_source": default_source, "chosen_by": chosen_by}
+def _next_provider(order: ProviderOrder, tried: list[Tried]) -> str:
+    """The next provider of `order` after the `tried` ones, a codex that is not signed in added to them on the way
+    (the one login read before its provider is called; the others' is read by the call itself). With none left, the
+    question is asked (`CodexUnavailableAsk`)."""
+    for provider in order.providers[len(tried):]:
+        ok, reason = _codex_available() if provider == PROVIDER_CODEX and not order.alone else (True, "")
+        if ok:
+            return provider
+        tried.append(Tried(provider, CAUSE_LOGIN, reason))
+    if len(tried) == 1:
+        reason = tried[0].reason
+    else:
+        reason = "; ".join(f"{one.provider}: {one.reason}" for one in tried)
+    raise ask_codex_unavailable(codex_unavailable_question(tried[0].cause, reason,
+                                                           tried=tuple(one.provider for one in tried)))
 
 
-def _announce_switch(verb: str, switch: dict[str, str]) -> None:
-    print(f"sprite-gen {verb}: default provider '{switch['from']}' cannot run ({switch['reason']}) "
-          f"{PROVIDER_SWITCH_WORDS} '{switch['to']}', the choice for when codex cannot run "
-          f"({'saved with sprite-gen defaults' if switch['chosen_by'] == 'saved' else switch['chosen_by']}). "
-          "Pass --provider to name one, or change the choice with `sprite-gen defaults save --codex-unavailable`.",
+def _switch(order: ProviderOrder, tried: list[Tried], provider: str) -> dict[str, Any] | None:
+    """The switch the report keeps as `provider_fallback`: from the order's first provider, why that one could not run,
+    and, where more than one could not, each of them (`tried`). None when the first one runs."""
+    if not tried:
+        return None
+    return {"from": tried[0].provider, "to": provider, "cause": tried[0].cause, "reason": tried[0].reason,
+            "default_source": order.source, "chosen_by": order.chosen_by,
+            **({"tried": [vars(one) for one in tried]} if len(tried) > 1 else {})}
+
+
+def resolve_default_provider() -> tuple[str, dict[str, Any] | None]:
+    """The provider a call that names none starts on, and the switch that led there or None: the first of
+    `provider_order` but for a codex that is not signed in here."""
+    order, tried = provider_order(), []
+    provider = _next_provider(order, tried)
+    return provider, _switch(order, tried, provider)
+
+
+def _announce_switch(verb: str, order: ProviderOrder, last: Tried, provider: str) -> None:
+    why, flag = (("the next in the provider order", "--provider-order") if order.listed
+                 else ("the choice for when codex cannot run", "--codex-unavailable"))
+    print(f"sprite-gen {verb}: default provider '{last.provider}' cannot run ({last.reason}) "
+          f"{PROVIDER_SWITCH_WORDS} '{provider}', {why} "
+          f"({'saved with sprite-gen defaults' if order.chosen_by == 'saved' else order.chosen_by}). "
+          f"Pass --provider to name one, or change it with `sprite-gen defaults save {flag}`.",
           file=sys.stderr, flush=True)
 
 
-def run_on_default(verb: str, provider: str | None, call: Callable[[str, str, dict[str, str] | None], Any],
-                   ) -> tuple[Any, str, dict[str, str] | None]:
-    """`call(provider, resolved_from, switch)` on the provider `--provider` named, else on the default one: returns
-    (its result, how the provider was chosen — `provider_resolved_from` — and the switch or None).
+def run_on_default(verb: str, provider: str | None, call: Callable[[str, str, dict[str, Any] | None], Any],
+                   ) -> tuple[Any, str, dict[str, Any] | None]:
+    """`call(provider, resolved_from, switch)` on the provider `--provider` named, else on the first of the provider
+    order that can run: returns (its result, how the provider was chosen — `provider_resolved_from` — and the switch
+    or None).
 
-    The one place a call that names no provider is resolved (`gen`, `logo`). A default codex that is not signed in
-    is the user's choice before anything runs (`resolve_default_provider`); one whose `codex exec` says its usage is
-    used up (`codex_provider.CodexUsageLimit`) is the same choice where it is found, and `call` runs again on the
-    chosen provider. A named provider runs as named: no choice is read for it, and a named codex whose usage is used
-    up wherever it may run (`codex_accounts`) ends with the question."""
+    The one place a call that names no provider is resolved (`gen`, `logo`). A provider that cannot run here
+    (`base.ProviderCannotRun`: not signed in, or its usage used up) hands the call to the next, said on stderr; after
+    the last, the question. Every other failure ends the call where it is. A named provider runs as named: no order is
+    read for it, and a named codex whose usage is used up wherever it may run (`codex_accounts`) ends with the
+    question."""
     if provider is not None:
         try:
             return call(provider, "explicit", None), "explicit", None
         except codex_provider.CodexUsageLimit as exc:
             if provider != PROVIDER_CODEX:
                 raise
-            raise ask_codex_unavailable(codex_unavailable_question("usage-limit", exc.said)) from exc
-    provider, switch = resolve_default_provider()
-    if switch:
-        _announce_switch(verb, switch)
-        resolved_from = f"fallback-from-{switch['from']}"
-    elif os.environ.get(DEFAULT_PROVIDER_ENV, "").strip():
-        resolved_from = DEFAULT_PROVIDER_ENV
-    else:
-        resolved_from = "hard-default"
-    try:
-        return call(provider, resolved_from, switch), resolved_from, switch
-    except codex_provider.CodexUsageLimit as exc:
-        provider, switch = codex_unavailable("usage-limit", exc.said, default_source=resolved_from)
-        _announce_switch(verb, switch)
-        resolved_from = f"fallback-from-{switch['from']}"
-        return call(provider, resolved_from, switch), resolved_from, switch
+            raise ask_codex_unavailable(codex_unavailable_question(exc.cause, exc.said)) from exc
+    order = provider_order()
+    tried: list[Tried] = []
+    while True:
+        provider = _next_provider(order, tried)
+        switch = _switch(order, tried, provider)
+        if tried:
+            _announce_switch(verb, order, tried[-1], provider)
+        resolved_from = f"fallback-from-{tried[0].provider}" if tried else order.source
+        try:
+            return call(provider, resolved_from, switch), resolved_from, switch
+        except ProviderCannotRun as exc:
+            if order.alone:
+                raise
+            tried.append(Tried(provider, exc.cause, exc.said))
 
 
 def trim_to_alpha(path: Path, *, threshold: int = 8) -> dict[str, Any]:
@@ -442,6 +535,34 @@ def trim_to_alpha(path: Path, *, threshold: int = 8) -> dict[str, Any]:
     }
 
 
+def edit_mask(mask: Path, base: Path, sent: Path) -> dict[str, Any]:
+    """Read `--mask` (`util.light_mask`: its white pixels may change, its black ones are kept) for the picture `base`
+    and write it at `sent` as `GenRequest.mask`; answers the report's record of it. One meaning of a mask on every
+    provider: an adapter whose service marks the change another way converts it. A mask with transparent pixels is
+    refused, because OpenAI's own masks mark the change by transparency and could be read here as their opposite."""
+    from PIL import Image, ImageOps
+
+    try:
+        read = light_mask.read(mask)
+    except OSError as exc:
+        raise SystemExit(f"gen: --mask {mask} is not a picture that can be read ({exc})") from exc
+    try:
+        with Image.open(base) as image:
+            size = ImageOps.exif_transpose(image).size
+    except OSError as exc:
+        raise SystemExit(f"gen: the first --ref {base} is not a picture that can be read ({exc})") from exc
+    if int(read.alpha.min()) < 255:
+        raise SystemExit(f"gen: --mask {mask} has transparent pixels; a mask here is opaque black and white, white where "
+                         "the first --ref may change (the engine makes OpenAI's transparent form itself)")
+    if read.size != size:
+        raise SystemExit(f"gen: --mask {mask} is {read.size[0]}x{read.size[1]} and the first --ref is "
+                         f"{size[0]}x{size[1]}; they must be the same size")
+    if not read.cells.any():
+        raise SystemExit(f"gen: --mask {mask} has no white pixel, so nothing of the first --ref may change")
+    Image.fromarray((read.cells * 255).astype("uint8")).save(sent)
+    return {"path": str(mask), "sha256": read.sha256, "editable_pct": round(100 * float(read.cells.mean()), 2)}
+
+
 def generate_image(
     provider: str,
     prompt: str,
@@ -458,6 +579,7 @@ def generate_image(
     quality: str | None = None,
     resolution: str | None = None,
     size: str | None = None,
+    mask: Path | None = None,
     transparent: bool = False,
     alpha_mode: str = ALPHA_MODE_AUTO,
     chroma_key: str = MAGENTA,
@@ -489,6 +611,13 @@ def generate_image(
             raise SystemExit(f"gen: reference image not found: {ref}")
 
     backend = _make_provider(provider, keep_session=keep_session)
+    if mask is not None:
+        if backend.name not in MASK_PROVIDERS:
+            raise SystemExit(f"gen: {backend.name} has no way to take a --mask; use --provider "
+                             f"{' or '.join(MASK_PROVIDERS)}, or drop it and say in the prompt what to change")
+        if not refs:
+            raise SystemExit("gen: --mask says what of the first --ref may change; add the --ref it masks")
+        mask = Path(mask).expanduser().resolve()
     # The picture's shape, which the layout guide draws: the ratio asked for, else the exact size's own.
     shape = aspect_ratio
     if size is not None:
@@ -548,6 +677,8 @@ def generate_image(
             guide_cell = draw_layout_guide(guide, shape)
             # Last, so "the last attached image" in the prompt is the guide whatever the caller attached.
             attached.append(guide)
+        sent_mask = workdir / EDIT_MASK_NAME if mask is not None else None
+        mask_record = edit_mask(mask, refs[0], sent_mask) if mask is not None and sent_mask is not None else None
         request = GenRequest(
             prompt=prompt,
             raw=raw,
@@ -557,6 +688,7 @@ def generate_image(
             quality=quality,
             resolution=resolution,
             size=size,
+            mask=sent_mask,
             native_alpha=strategy == TRANSPARENCY_NATIVE,
         )
         # 타임아웃 1회 관측 가능 재시도 — 산발 provider 스톨은 같은 호출 재시도로
@@ -662,6 +794,7 @@ def generate_image(
                    **({"view": {"direction": view, "facing": facing if view in handed_mod.LATERAL_VIEWS else None,
                                 "handed": [vars(h) for h in handed or []],
                                 **({"body_plan": [vars(b) for b in body_plan]} if body_plan else {})}} if view else {}),
+                   **({"mask": mask_record} if mask_record else {}),
                    **({"layout_guide": guide_cell} if guide_cell else {}),
                    **({"prompt_notes": parts.notes} if parts.notes else {})},
         )
@@ -777,6 +910,7 @@ def _run(args: argparse.Namespace) -> int:
         quality=args.quality,
         resolution=args.resolution,
         size=args.size,
+        mask=args.mask,
         transparent=args.transparent,
         alpha_mode=args.alpha_mode,
         chroma_key=args.chroma_key,
@@ -816,14 +950,16 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         choices=(*PROVIDERS, PROVIDER_CLOUD),
         default=None,
         help=(
-            f"generation backend; default resolves via {DEFAULT_PROVIDER_ENV} env "
-            "then codex. A default codex that cannot run (not signed in, or its usage used up) "
-            f"asks (exit {CODEX_UNAVAILABLE_EXIT}) or runs what was chosen for that "
-            f"(`sprite-gen defaults save --codex-unavailable`, {CODEX_UNAVAILABLE_ENV}). "
+            f"generation backend; without it {DEFAULT_PROVIDER_ENV} names one, else the provider order runs: the first "
+            f"of {PROVIDER_ORDER_ENV} or `sprite-gen defaults save --provider-order` that can, else codex. One that "
+            "cannot run (not signed in, or its usage used up) hands the call to the next; after the last, and after "
+            f"codex with nothing chosen, the call asks (exit {CODEX_UNAVAILABLE_EXIT}). A provider named here never "
+            "switches. "
             "codex and grok run on a subscription login; openai is for servers and SaaS "
             "and is billed per call on OPENAI_API_KEY, so it runs only when chosen; higgsfield runs on "
             "the `higgsfield` CLI login, or without one on HF_API_KEY_ID/HF_API_KEY_SECRET, billed per call; "
-            "antigravity runs on the `agy` CLI login only. "
+            "antigravity runs on the `agy` CLI login only; gemini is Nano Banana 3 on the Gemini API, billed per call on "
+            "GEMINI_API_KEY, only when chosen. "
             f"{PROVIDER_CLOUD} is none of these: the opt-in SpriteGen cloud draws the still on the credits of "
             "`sprite-gen login` (docs/cloud.md), only when named here and never as a default"
         ),
@@ -832,11 +968,16 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--prompt-file", type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--ref", action="append", type=Path, default=[], help="reference image (repeatable)")
+    parser.add_argument("--mask", type=Path, metavar="MASK.png", help=(
+        "what of the first --ref may change: an opaque black and white picture of its size, white where it may, black "
+        f"where it is kept. Only {', '.join(MASK_PROVIDERS)} take one (higgsfield on its CLI login, with --model "
+        f"{', '.join(MASK_MODELS)}); every other provider refuses it. On openai the mask guides the model and does "
+        "not bind it"))
     parser.add_argument("--model", help="the provider's model; on higgsfield a CLI job type (`higgsfield model list "
                         "--image`, default gpt_image_2_6) or, on the API key, a documented endpoint; on codex and "
                         "antigravity the driver, the model of the session that calls the picture tool "
                         "(antigravity: one `agy models` lists)")
-    parser.add_argument("--aspect-ratio", help="every provider but codex, which ignores it, e.g. 1:1 16:9 9:16 (openai maps it to a gpt-image size; higgsfield sends it when the model takes it; antigravity takes 1:1 2:3 3:2 3:4 4:3 9:16 16:9)")
+    parser.add_argument("--aspect-ratio", help="every provider but codex, which ignores it, e.g. 1:1 16:9 9:16 (openai maps it to a gpt-image size; higgsfield sends it when the model takes it; antigravity takes 1:1 2:3 3:2 3:4 4:3 9:16 16:9; gemini those and 1:4 1:8 4:1 4:5 5:4 8:1 21:9)")
     parser.add_argument(
         "--quality",
         choices=QUALITIES,
@@ -845,7 +986,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
             "rendering effort billed for this image; openai carries the whole range "
             "(low..max, auto = the model decides) and grok takes low / medium / auto; "
             "higgsfield sends it to a model that declares it (gpt_image_2_6: the whole range); "
-            "codex and antigravity have none. "
+            "codex, antigravity and gemini have none. "
             "Omitted = the provider's own default. A provider that cannot honour the "
             "level fails instead of downgrading it"
         ),
@@ -858,7 +999,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
             "output size tier, priced together with --quality: grok Imagine's "
             "1k / 1.5k / 2k (tier names, not pixel counts — 1.5k renders 1408px at 1:1). "
             "Omitted = the provider's own default (grok: 1k). higgsfield sends it to a "
-            "model that declares that tier. openai sizes from "
+            "model that declares that tier; gemini takes 1k and 2k (omitted: 1k). openai sizes from "
             "--aspect-ratio, and codex and antigravity have no size to set, so they "
             "refuse this flag instead of ignoring it"
         ),
@@ -878,7 +1019,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help=(
             "publish a transparent RGBA PNG using the provider's transparency strategy: "
-            "codex asks image_gen for real alpha and openai asks for background=transparent (native), "
+            "codex asks image_gen for real alpha, openai and gemini ask for background=transparent (native), "
             "grok, higgsfield and antigravity are keyed out of a chroma background"
         ),
     )
@@ -888,7 +1029,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         default=ALPHA_MODE_AUTO,
         help=(
             "transparency strategy for --transparent: auto = the provider's declared strategy "
-            "(native on codex and openai, but chroma whenever --ref is attached — native alpha with refs is unstable — "
+            "(native on codex, openai and gemini, but chroma whenever --ref is attached — native alpha with refs is unstable — "
             "with the --chroma-key background line added to a prompt that names no key); "
             "chroma forces chroma keying (e.g. a codex prompt that already carries a key background); "
             "native forces native alpha and is refused on a provider that cannot return alpha"

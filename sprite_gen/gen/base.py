@@ -32,6 +32,7 @@ PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 PROVIDER_CODEX = "codex"
 PROVIDER_GROK = "grok"
 PROVIDER_OPENAI = "openai"
+PROVIDER_GEMINI = "gemini"
 PROVIDER_HIGGSFIELD = "higgsfield"
 PROVIDER_ANTIGRAVITY = "antigravity"
 # The opt-in SpriteGen cloud (`sprite_gen.cloud`, docs/cloud.md). Not one of `gen.PROVIDERS`: it is no adapter of the
@@ -173,18 +174,56 @@ class CodexUnavailableAsk(SystemExit):
         self.question = question
 
 
-def codex_unavailable_question(cause: str, reason: str, *, flag: str = "--provider") -> dict[str, Any]:
+# Why a provider cannot run here at all, whatever it was asked for: it is not signed in (no login, no key), or what it
+# may use is used up.
+CAUSE_LOGIN, CAUSE_USAGE = "login", "usage-limit"
+
+
+class ProviderCannotRun(SystemExit):
+    """A provider that cannot run here (`cause`, `said` in a few words), found before it drew or billed anything. A
+    call that named it fails with the message; one on the provider order goes on to the next (`gen.run_on_default`).
+    Any other failure is a plain `SystemExit` and ends the call."""
+
+    def __init__(self, message: str, *, cause: str, said: str) -> None:
+        super().__init__(message)
+        self.cause = cause
+        self.said = said
+
+
+_ANSWERS = {PROVIDER_CODEX: "with codex", PROVIDER_OPENAI: "with the OpenAI API (billed per call)",
+            PROVIDER_GROK: "with Grok", PROVIDER_ANTIGRAVITY: "with Antigravity"}
+
+
+def codex_unavailable_question(cause: str, reason: str, *, flag: str = "--provider",
+                               tried: tuple[str, ...] = (PROVIDER_CODEX,)) -> dict[str, Any]:
     """The question's JSON object. `cause` is `login` (codex is not signed in here: `codex_provider.codex_login`) or
     `usage-limit` (codex said its usage is used up: `codex_provider.usage_limit`); `reason` says which, in the
-    reading's own words; `flag` is the asking verb's flag that runs an answer."""
+    reading's own words; `flag` is the asking verb's flag that runs an answer. Where the provider order held more than
+    codex, `tried` names every provider that could not run, `cause` is the first one's and `reason` holds each one's;
+    none of them is offered again."""
+    left = {provider: words for provider, words in _ANSWERS.items() if provider not in tried}
+    who = "codex cannot" if tried == (PROVIDER_CODEX,) else "No provider of the order can"
+    question = f"{who} run here ({reason}). "
+    question += f"Generate {', '.join(left.values())}, or stop?" if left else "Sign one in, or stop?"
     return {
         "cause": cause,
         "reason": reason,
-        "question": f"codex cannot run here ({reason}). Generate with the OpenAI API (billed per call), "
-                    "with Grok, with Antigravity, or stop?",
-        "choices": {**{provider: f"{flag} {provider}" for provider in
-                       (PROVIDER_OPENAI, PROVIDER_GROK, PROVIDER_ANTIGRAVITY)}, "stop": None},
+        **({"tried": list(tried)} if tried != (PROVIDER_CODEX,) else {}),
+        "question": question,
+        "choices": {**{provider: f"{flag} {provider}" for provider in left}, "stop": None},
     }
+
+
+def asked_again(question: Mapping[str, Any], *, flag: str = "--provider") -> dict[str, Any]:
+    """A child's question as the batch verb that ran it asks it: the same, with the verb's own flag."""
+    return codex_unavailable_question(question["cause"], question["reason"], flag=flag,
+                                      tried=tuple(question.get("tried") or (PROVIDER_CODEX,)))
+
+
+def asked_why(question: Mapping[str, Any]) -> str:
+    """What a question is about, for a batch verb's own report line."""
+    who = "no provider of the order can" if question.get("tried") else "codex cannot"
+    return f"{who} run here ({question['reason']})"
 
 
 def ask_codex_unavailable(question: dict[str, Any]) -> CodexUnavailableAsk:
@@ -326,10 +365,28 @@ class GenRequest:
     # An exact output size, `WIDTHxHEIGHT` in pixels. None = sized from `aspect_ratio`. Only openai takes one
     # (`gen.EXACT_SIZE_PROVIDERS`); its limits are `openai_provider.check_size`'s.
     size: str | None = None
+    # What of the first reference may change: a black and white PNG of its size, white where it may (`gen.edit_mask`
+    # writes it). Only for a provider in `gen.MASK_PROVIDERS`, which sends it in its own service's form.
+    mask: Path | None = None
     # Ask the model for a genuinely transparent background (alpha channel). Only
     # legal for a provider whose `transparency` is `native`; the orchestrator gates
     # it and the provider carries the request into its transport prompt.
     native_alpha: bool = False
+
+
+def read_reference(path: Path, *, label: str) -> tuple[str, bytes]:
+    """A reference image as (mime, bytes), for a provider that sends its bytes: one that cannot be read, or is not a
+    PNG, JPEG or WebP, is refused before anything is uploaded."""
+    try:
+        data = path.read_bytes()
+        with Image.open(io.BytesIO(data)) as source:
+            source.load()
+            mime = Image.MIME.get(source.format)
+        if mime not in ("image/png", "image/jpeg", "image/webp"):
+            raise ValueError("reference must be PNG, JPEG or WebP")
+    except (OSError, ValueError, UnidentifiedImageError) as exc:
+        raise SystemExit(f"{label}: invalid reference image {path}") from exc
+    return mime, data
 
 
 def publish_png(data: bytes, path: Path, *, label: str) -> None:

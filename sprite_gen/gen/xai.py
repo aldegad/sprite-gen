@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import address, refusal, retry
-from .base import LOGINS_ENV, env_api_key, logins_on
+from .base import CAUSE_LOGIN, LOGINS_ENV, LOGINS_OFF, ProviderCannotRun, env_api_key, logins_on
 
 AUTH_ENV = "XAI_API_KEY"
 AUTH_SOURCE_API_KEY = AUTH_ENV
@@ -96,11 +96,12 @@ def _load_grok_login(auth_path: Path, *, now: datetime) -> Credential:
         except ValueError as exc:
             raise SystemExit(f"xai: grok login file {auth_path} has an unreadable expires_at {expires_at!r}: {exc}") from exc
         if expiry <= now:
-            raise SystemExit(
+            raise ProviderCannotRun(
                 f"xai: the grok login token expired at {expires_at} (now {now.isoformat()}); nothing was uploaded.\n"
                 f"  refresh it with `{GROK_REFRESH_COMMAND}` run {GROK_REFRESH_WHERE} — a non-agent round-trip; "
                 f"never a bare prompt like `grok -p …`, which starts the coding agent in your cwd — "
-                f"or sign in again with `{GROK_LOGIN_COMMAND}`. This tool never rewrites {auth_path} itself."
+                f"or sign in again with `{GROK_LOGIN_COMMAND}`. This tool never rewrites {auth_path} itself.",
+                cause=CAUSE_LOGIN, said=f"the grok login expired at {expires_at}",
             )
     return Credential(token=token, source=AUTH_SOURCE_GROK_LOGIN, expires_at=expires_at if isinstance(expires_at, str) else None)
 
@@ -114,8 +115,10 @@ def resolve_credential(*, env: dict[str, str] | None = None, now: datetime | Non
         api_key = env_api_key(AUTH_ENV, env, who="xai")
         if api_key:
             return Credential(token=api_key, source=AUTH_SOURCE_API_KEY)
-        raise SystemExit(f"xai: no xAI credential — {LOGINS_ENV}=off reads no grok login and {AUTH_ENV} is not set.\n"
-                         f"  export {AUTH_ENV}=<your xAI console key>, or unset {LOGINS_ENV} to use a grok login.")
+        raise ProviderCannotRun(
+            f"xai: no xAI credential — {LOGINS_ENV}=off reads no grok login and {AUTH_ENV} is not set.\n"
+            f"  export {AUTH_ENV}=<your xAI console key>, or unset {LOGINS_ENV} to use a grok login.",
+            cause=CAUSE_LOGIN, said=f"{LOGINS_OFF} and {AUTH_ENV} is not set")
     auth_path = grok_home() / "auth.json"
     # Only absence allows the API key. Broken links/directories are invalid
     # logins too, not permission to switch to another billing source.
@@ -130,10 +133,11 @@ def resolve_credential(*, env: dict[str, str] | None = None, now: datetime | Non
     api_key = env_api_key(AUTH_ENV, env, who="xai")
     if api_key:
         return Credential(token=api_key, source=AUTH_SOURCE_API_KEY)
-    raise SystemExit(
+    raise ProviderCannotRun(
         f"xai: no xAI credential — no grok login at {auth_path} and {AUTH_ENV} is not set.\n"
         f"  sign in with `{GROK_LOGIN_COMMAND}` (SuperGrok Imagine quota, no API key), "
-        f"or export {AUTH_ENV}=<your xAI console key>."
+        f"or export {AUTH_ENV}=<your xAI console key>.",
+        cause=CAUSE_LOGIN, said=f"no grok login and {AUTH_ENV} is not set",
     )
 
 

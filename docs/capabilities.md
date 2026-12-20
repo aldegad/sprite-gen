@@ -25,7 +25,7 @@ against every verb's printed options.
 |---|---|
 | `kind` | `sprite-gen-capabilities` |
 | `version` | the installed package's version (`unknown` from a bare checkout) |
-| `providers` | per provider (`openai`, `xai`, `anthropic`, `higgsfield`): `base_url_env` (the variable that moves its calls), `base_url` (the documented address used when it is unset), `key_env` (its API key), and `key_env_pair` where the key may also be given as two variables, its id and its secret (`higgsfield`: `HF_API_KEY_ID`, `HF_API_KEY_SECRET`); docs/gen.md, [provider addresses](gen.md#provider-addresses). And `cloud`, the opt-in SpriteGen cloud, which has no key and no address variable: `base_url` (the documented origin) and `login` (`sprite-gen login`, which signs in at it or at `--origin`); [cloud.md](cloud.md) |
+| `providers` | per provider (`openai`, `xai`, `anthropic`, `higgsfield`, `gemini`): `base_url_env` (the variable that moves its calls), `base_url` (the documented address used when it is unset), `key_env` (its API key), and `key_env_pair` where the key may also be given as two variables, its id and its secret (`higgsfield`: `HF_API_KEY_ID`, `HF_API_KEY_SECRET`); docs/gen.md, [provider addresses](gen.md#provider-addresses). And `cloud`, the opt-in SpriteGen cloud, which has no key and no address variable: `base_url` (the documented origin) and `login` (`sprite-gen login`, which signs in at it or at `--origin`); [cloud.md](cloud.md) |
 | `logins_env` | `SPRITE_GEN_LOGINS`, where `off` turns subscription logins off ([subscription logins off](gen.md#subscription-logins-off)) |
 | `codex_driver` | the model and effort a codex generation runs on with no `--model`: `model`, `effort`, `model_from` and `effort_from` (`saved` or `built-in`), and `built_in` (`model`, `effort`); [the codex driver model](gen.md#the-codex-driver-model) |
 | `verbs` | every verb, in the order of `sprite-gen --help`'s table |
@@ -69,7 +69,7 @@ its `--help` and its doc ([docs/README.md](README.md)).
 
 | Verb | Providers | Paid |
 |---|---|---|
-| `gen`, `gen-set`, `logo` | `openai` (`--provider openai`), `xai` (`--provider grok`), `higgsfield` (`--provider higgsfield` on its API key); codex, `agy` (`--provider antigravity`) and the `higgsfield` CLI run on their own logins | yes |
+| `gen`, `gen-set`, `logo` | `openai` (`--provider openai`), `xai` (`--provider grok`), `higgsfield` (`--provider higgsfield` on its API key), `gemini` (`--provider gemini`); codex, `agy` (`--provider antigravity`) and the `higgsfield` CLI run on their own logins | yes |
 | `pixel-draw` | `anthropic` | yes |
 | `curation` | `xai` (the reroll and in-between buttons on grok; codex on its own login) | yes |
 | `video`, `video-set` | `xai`, `higgsfield` (`--provider higgsfield`, `video-set --video-provider higgsfield`) | yes |

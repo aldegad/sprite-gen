@@ -35,7 +35,7 @@ from typing import Any, Callable
 
 from sprite_gen import gen as gen_mod
 from sprite_gen.curate import anchor as anchor_mod
-from sprite_gen.gen.base import ask_codex_unavailable, child_asked, codex_unavailable_question, run_logged
+from sprite_gen.gen.base import ask_codex_unavailable, asked_again, asked_why, child_asked, run_logged
 from sprite_gen.spec import layout
 from sprite_gen.spec.runio import REQUEST_FILENAME, atomic_write_text
 from sprite_gen.util.console import utf8_streams
@@ -176,8 +176,7 @@ def run_item(
             if rc != 0:
                 if (question := child_asked(rc, log)) is not None:
                     result["asked"] = question
-                    raise SystemExit(f"gen asked what to do instead of generating: codex cannot run here "
-                                     f"({question['reason']})")
+                    raise SystemExit(f"gen asked what to do instead of generating: {asked_why(question)}")
                 tail = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-3:] if log.exists() else []
                 raise SystemExit(f"gen exited {rc}; " + (" | ".join(tail) if tail else f"see {log}") + " — the row and its report were removed")
             raise SystemExit(f"gen exited 0 but its {why or bad_image}; the row and the report were removed so the next run regenerates")
@@ -201,8 +200,8 @@ def write_table(results: list[dict[str, Any]], path: Path) -> str:
         if r.get("ok") and r.get("reused"):
             lines.append(f"| {r['state']} | - | - | - | reused |")
         elif r.get("asked"):
-            lines.append(f"| {r['state']} | - | - | {r.get('elapsed_seconds', '-')} | ASKED: codex cannot run here "
-                         f"({r['asked']['reason'][:80]}) |")
+            lines.append(f"| {r['state']} | - | - | {r.get('elapsed_seconds', '-')} | ASKED: "
+                         f"{asked_why({**r['asked'], 'reason': r['asked']['reason'][:80]})} |")
         elif r.get("ok"):
             lines.append(f"| {r['state']} | {r.get('provider') or '-'} | {r.get('provider_resolved_from') or '-'} | {r.get('elapsed_seconds', '-')} | OK |")
         else:
@@ -247,8 +246,7 @@ def run_set(
     table = write_table(results, report_dir / "table.md")
     skipped = [s for s in ordered if s not in {r["state"] for r in results}]
     # the set's own question, its flag to answer it: the same as its rows', which ran `gen` with gen-set's --provider
-    asked = next((codex_unavailable_question(r["asked"]["cause"], r["asked"]["reason"]) for r in results
-                  if r.get("asked")), None)
+    asked = next((asked_again(r["asked"]) for r in results if r.get("asked")), None)
     payload = {
         "kind": "sprite-gen-gen-set-report",
         "run_dir": str(run_dir),
@@ -270,7 +268,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--run-dir", required=True, type=Path, help="a prepared run (sprite-request.json, prompts/, references/layout-guides/)")
     parser.add_argument("--states", help="comma list; default = every non-mirrored state in the request")
     parser.add_argument("--provider", choices=gen_mod.PROVIDERS, help="honoured verbatim (openai bills per call); default "
-                        "resolves like `gen`: env > codex, and a codex that cannot run asks or runs what was chosen for that")
+                        "resolves like `gen`: the environment, then the saved provider order, then codex; when none can run it asks")
     parser.add_argument("--model")
     parser.add_argument("--concurrency", type=int, default=DEFAULT_CONCURRENCY, help=f"rows generated at once (default {DEFAULT_CONCURRENCY})")
     parser.add_argument("--force", action="store_true", help="regenerate rows that already exist")

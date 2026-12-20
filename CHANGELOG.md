@@ -2,6 +2,16 @@
 
 All notable public changes to `sprite-gen` are recorded here. Versions track the `version:` field in `SKILL.md` and `pyproject.toml`.
 
+## v4.7.0 - gen --mask, a provider order for calls that name none, and Nano Banana 3 on the Gemini API
+
+**Upgrading from 4.6.1: nothing changes until you ask for it: with no provider order saved a call that names no provider runs on codex and asks when codex cannot run, as before. A settings file that cannot be read now stops such a call before codex is asked, not only when codex cannot run. No new dependency.**
+
+### Images
+
+- **New: `gen --mask MASK.png` says what of the first `--ref` may change**: white may, black is kept, one meaning on every provider. `gemini` and `higgsfield --model nano_banana_3` take it as a hard mask, `openai` as guidance its model may not follow exactly; every other provider refuses it by name instead of ignoring it. [gen](docs/gen.md#--mask--what-of-the-first-reference-may-change)
+- **New: `gen --provider gemini`**: Nano Banana 3 on the Gemini API with `GEMINI_API_KEY`, billed per call, so only when you chose it. Pictures, edits with up to 14 references, masks and real transparency. A masked edit at 1K was checked on the live API; transparency, 2K and a picture from words alone are written to Google's documents and not yet checked there. `SPRITE_GEN_GEMINI_BASE_URL` moves its address. [gen](docs/gen.md#gemini-api--nano-banana-3)
+- **New: a provider order.** `sprite-gen defaults save --provider-order codex,antigravity` (or `SPRITE_GEN_PROVIDER_ORDER`): a call that names no provider runs on the first one that is signed in and has usage left, says each switch on stderr, and asks (exit 75) after the last. A saved `--codex-unavailable X` still reads as codex, then X. `--image-provider order` has guided image requests follow it. [gen](docs/gen.md#provider-order)
+
 ## v4.6.1 - `video-loop-spill` keeps each cell's time on a loop whose every cell is held two times or more
 
 **Upgrading from 4.6.0: every output is unchanged but `video-loop-spill`'s GIF and WebP of a loop whose every cell is held two times or more, which now play each cell for as long as the loop it read did. `implementation_sha256` in reports changes because `sprite_gen/video/loop_spill.py` changed; `rife.CODE_SHA256` does not change. No new dependency.**

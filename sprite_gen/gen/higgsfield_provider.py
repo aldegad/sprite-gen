@@ -5,7 +5,7 @@ The credential, the model's declaration and the job are `higgsfield`'s. `--model
 (`higgsfield model list --image`) on the login and a documented endpoint on the key; `--aspect-ratio`, `--quality`
 and `--resolution` are sent as the model's own parameters of those names, only when asked for, and a model that
 does not declare one, or not that value, refuses the flag before anything is bought. `--ref` goes as the model's
-reference images.
+reference images, `--mask` to a model in `higgsfield.MASK_MODELS`.
 
 Transparency is `chroma`: the provider asks no model for an alpha channel. GPT Image 2.6 declares
 `background: transparent` and others do not, so one provider-wide answer is the one every model keeps — the
@@ -54,6 +54,12 @@ class HiggsfieldProvider:
                                               ("quality", "--quality", request.quality),
                                               ("resolution", "--resolution", request.resolution)], who=WHO)
         media = {higgsfield.ROLE_REFS: list(request.refs)}
+        if request.mask is not None:
+            if higgsfield.ROLE_MASK not in spec.media:
+                raise SystemExit(f"{WHO}: --mask is not sent to {spec.name}: sprite-gen sends one only to a Higgsfield "
+                                 "model whose documents say which side of a mask is redrawn (on the CLI login, --model "
+                                 f"{', '.join(higgsfield.MASK_MODELS)}) — nothing was bought")
+            media[higgsfield.ROLE_MASK] = [request.mask]
         higgsfield.check_media(spec, media, {higgsfield.ROLE_REFS: "--ref"}, who=WHO)
         higgsfield.announce(credential, WHO, spec, params)
         job = higgsfield.run_job(credential, spec, request.prompt, params, media, timeout=GEN_TIMEOUT_SECONDS, who=WHO)

@@ -53,7 +53,7 @@ def test_only_the_verb_table_its_listing_and_gen_reach_the_cloud_package_and_gen
 
 
 def test_the_local_providers_and_their_default_are_as_they_were() -> None:
-    assert gen.PROVIDERS == ("codex", "grok", "openai", "higgsfield", "antigravity")
+    assert gen.PROVIDERS == ("codex", "grok", "openai", "higgsfield", "antigravity", "gemini")
     assert gen.HARD_DEFAULT_PROVIDER == "codex"
 
 

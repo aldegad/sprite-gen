@@ -90,7 +90,7 @@ def test_types_defaults_and_flags_are_written_as_json() -> None:
     gen = {arg["name"]: arg for arg in _document()["verbs"]["gen"]["args"]}
     assert gen["--out"]["type"] == "path" and gen["--out"]["required"] is True
     # the local providers, then the opt-in cloud: named by this flag alone, never a default (docs/cloud.md)
-    assert gen["--provider"]["choices"] == ["codex", "grok", "openai", "higgsfield", "antigravity", "cloud"]
+    assert gen["--provider"]["choices"] == ["codex", "grok", "openai", "higgsfield", "antigravity", "gemini", "cloud"]
     assert "default" not in gen["--provider"]
     anim = {arg["name"]: arg for arg in _document()["verbs"]["anim"]["args"]}
     assert anim["--provider"] == {"name": "--provider", "required": True, "choices": ["cloud"]}
@@ -145,8 +145,9 @@ def test_what_each_paid_verb_calls() -> None:
     verbs = _document()["verbs"]
     paid = {name: entry["providers"] for name, entry in verbs.items() if entry["paid"]}
     assert paid == {
-        "gen": ["openai", "xai", "higgsfield", "cloud"], "gen-set": ["openai", "xai", "higgsfield"],
-        "logo": ["openai", "xai", "higgsfield"], "pixel-draw": ["anthropic"], "curation": ["xai"],
+        "gen": ["openai", "xai", "higgsfield", "gemini", "cloud"],
+        "gen-set": ["openai", "xai", "higgsfield", "gemini"], "logo": ["openai", "xai", "higgsfield", "gemini"],
+        "pixel-draw": ["anthropic"], "curation": ["xai"],
         "video": ["xai", "higgsfield"], "video-extend": ["xai"], "video-edit": ["xai"],
         "video-set": ["xai", "higgsfield"], "anim": ["cloud"],
     }
@@ -173,6 +174,8 @@ def test_the_provider_section_is_the_address_registry_and_the_key_names() -> Non
                       "key_env": "ANTHROPIC_API_KEY"},
         "higgsfield": {"base_url_env": "SPRITE_GEN_HIGGSFIELD_BASE_URL", "base_url": "https://api.higgsfield.ai",
                        "key_env": "HF_CREDENTIALS", "key_env_pair": ["HF_API_KEY_ID", "HF_API_KEY_SECRET"]},
+        "gemini": {"base_url_env": "SPRITE_GEN_GEMINI_BASE_URL",
+                   "base_url": "https://generativelanguage.googleapis.com/v1beta", "key_env": "GEMINI_API_KEY"},
         # the opt-in cloud: no key and no address variable, the origin `sprite-gen login` signs in at
         "cloud": {"base_url": "https://spritegen.kumastudio.app", "login": "sprite-gen login"},
     }

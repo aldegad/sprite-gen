@@ -33,6 +33,7 @@ CDN = "https://cdn.example.test/user_abc/hf_job.png"
 CLIP_URL = "https://cdn.example.test/user_abc/hf_job.mp4"
 KEY_ID, KEY_SECRET = "key-id-0001", "key-secret-synthetic-0002"
 JOB = "5b0014b2-13b6-4aa7-b6ca-7442b0320a90"
+MASK_ID = "0b3f6a52-7c1d-4e0a-9d55-2f7a1c9e4b10"
 
 # What `higgsfield model get <job_type> --json` answered for these models (CLI 1.1.20, 2026-12-01), trimmed to the
 # parameters the tests touch.
@@ -69,6 +70,17 @@ SPECS = {
         {"name": "resolution", "type": "string", "default": "720p", "required": False,
          "enum": ["480p", "720p", "1080p"]},
         {"name": "start_image", "type": "object|null", "default": None, "required": False}]},
+    # Two that declare a mask (2026-12-21): the one whose maker documents it, and one that does not say its side.
+    "nano_banana_3": {"job_type": "nano_banana_3", "type": "image", "rules": [], "params": [
+        {"name": "aspect_ratio", "type": "string", "default": "auto", "required": False, "enum": ["auto", "1:1"]},
+        {"name": "image_references", "type": "array", "default": None, "required": False},
+        {"name": "mask", "type": "object|null", "default": None, "required": False},
+        {"name": "prompt", "type": "string", "default": None, "required": True},
+        {"name": "resolution", "type": "string", "default": "1k", "required": False, "enum": ["1k", "2k", "4k", "8k"]}]},
+    "flux_3_1_image": {"job_type": "flux_3_1_image", "type": "image", "rules": [], "params": [
+        {"name": "image_references", "type": "array", "default": None, "required": False},
+        {"name": "mask", "type": "object|null", "default": None, "required": False},
+        {"name": "prompt", "type": "string", "default": None, "required": True}]},
     # MAGI-2 as the CLI declares it (2026-12-02): a duration with no bounds, as every CLI model's.
     "magi_2": {"job_type": "magi_2", "type": "video", "rules": [], "params": [
         {"name": "aspect_ratio", "type": "string", "default": "16:9", "required": False,
@@ -110,6 +122,8 @@ class FakeCli:
         self.job = {"id": JOB, "status": "completed", "result_url": CDN, "job_type": "gpt_image_2_6", "params": {}}
         self.wait_rc = 0
         self.wait_status = "completed"
+        self.uploaded: list[bytes] = []  # each picture `upload create` was given, as it was on disk then
+        self.upload_out = json.dumps({"id": MASK_ID, "type": "image", "url": CDN})
         self.create_rc = 0
         self.create_err = ""
 
@@ -130,6 +144,9 @@ class FakeCli:
             if spec is None:
                 return self._done(4, "", f'Error: No model with job_type "{args[2]}".')
             return self._done(0, json.dumps(spec))
+        if args[:2] == ["upload", "create"]:
+            self.uploaded.append(Path(args[2]).read_bytes())
+            return self._done(0, self.upload_out)
         if args[:2] == ["generate", "create"]:
             if self.create_rc:
                 return self._done(self.create_rc, "", self.create_err)
@@ -311,6 +328,49 @@ def test_a_flag_the_model_does_not_take_is_refused_before_anything_is_bought(hf,
     with pytest.raises(SystemExit) as refused:
         gen.generate_image("higgsfield", "a knight", tmp_path / "out.png", model=model, **kwargs)
     assert flag in str(refused.value) and model in str(refused.value)
+    assert not any(call[:2] == ["generate", "create"] for call in hf.calls)
+
+
+def _mask(tmp_path: Path) -> Path:
+    """A mask of `_still`'s size: the left half may change. 127 and 128 are the two sides of the line."""
+    path = tmp_path / "mask.png"
+    image = Image.new("L", (16, 12), 127)
+    image.paste(128, (0, 0, 8, 12))
+    image.save(path)
+    return path
+
+
+def test_a_mask_is_uploaded_black_and_white_and_sent_as_the_models_mask(hf, tmp_path):
+    result = gen.generate_image("higgsfield", "a knight", tmp_path / "out.png", model="nano_banana_3",
+                                refs=[_still(tmp_path)], mask=_mask(tmp_path))
+    sent = [word for word in hf.created() if word.startswith("--mask=")]
+    assert [json.loads(word.removeprefix("--mask=")) for word in sent] == [{"id": MASK_ID, "type": "media_input"}]
+    with Image.open(io.BytesIO(hf.uploaded[0])) as image:  # white may change, black is kept, nothing between
+        assert image.format == "PNG" and image.size == (16, 12)
+        assert (image.convert("L").getpixel((7, 0)), image.convert("L").getpixel((8, 0))) == (255, 0)
+    assert result.to_dict()["extra"]["mask"]["editable_pct"] == 50.0
+
+
+@pytest.mark.parametrize("model", [None, "flux_3_1_image"])  # declares no mask; declares one, its side not documented
+def test_a_mask_for_another_model_is_refused_before_anything_is_bought(hf, tmp_path, model):
+    with pytest.raises(SystemExit, match="--mask is not sent to .*nano_banana_3.*nothing was bought"):
+        gen.generate_image("higgsfield", "a knight", tmp_path / "out.png", model=model, refs=[_still(tmp_path)],
+                           mask=_mask(tmp_path))
+    assert hf.uploaded == [] and not any(call[:2] == ["generate", "create"] for call in hf.calls)
+
+
+def test_a_mask_on_the_api_key_is_refused_before_anything_is_sent(api, tmp_path):
+    with pytest.raises(SystemExit, match="--mask is not sent to"):
+        gen.generate_image("higgsfield", "a knight", tmp_path / "out.png", refs=[_still(tmp_path)],
+                           mask=_mask(tmp_path))
+    assert api.sent == []
+
+
+def test_a_mask_upload_that_gives_no_id_buys_nothing(hf, tmp_path):
+    hf.upload_out = "{}"
+    with pytest.raises(SystemExit, match="gave no media id.*nothing was bought"):
+        gen.generate_image("higgsfield", "a knight", tmp_path / "out.png", model="nano_banana_3",
+                           refs=[_still(tmp_path)], mask=_mask(tmp_path))
     assert not any(call[:2] == ["generate", "create"] for call in hf.calls)
 
 

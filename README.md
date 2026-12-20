@@ -181,6 +181,7 @@ Image generation is part of this engine (`sprite_gen.gen`, providers `codex` and
 |---|---|---|---|
 | `gen --provider codex` | the `codex` ChatGPT login | (a codex signed in with an API key bills that key) | [gen](docs/gen.md) |
 | `gen --provider grok`, `video*` | the `grok` CLI login | `XAI_API_KEY` | [gen](docs/gen.md#direct-grok-calls-and-authentication), [video](docs/video.md) |
+| `gen --provider gemini` | `GEMINI_API_KEY`, billed per call; it has no login | | [gen](docs/gen.md#gemini-api--nano-banana-3) |
 | `pixel-draw` | the `claude` (Claude Code) subscription login | `ANTHROPIC_API_KEY` | [pixel-draw](docs/pixel-draw.md#which-credential-a-call-runs-on) |
 | `gen --provider openai` | — | `OPENAI_API_KEY`, only when you chose it | [gen](docs/gen.md#subscription-first--openai-runs-only-when-you-chose-it) |
 

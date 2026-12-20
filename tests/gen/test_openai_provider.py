@@ -25,6 +25,7 @@ from sprite_gen.gen import openai_provider as openai
 from sprite_gen.gen import base, codex_provider, retry, xai
 from sprite_gen.gen.base import GenRequest
 from sprite_gen.gen.antigravity_provider import AntigravityProvider
+from sprite_gen.gen.gemini_provider import GeminiProvider
 from sprite_gen.gen.higgsfield_provider import HiggsfieldProvider
 from sprite_gen.workflow import access
 from sprite_gen.workflow import guide as guide_mod
@@ -248,6 +249,72 @@ def test_reference_edit_posts_multipart_images_in_order(tmp_path, api):
     assert positions == sorted(positions), "reference images are read positionally; order must survive"
 
 
+# ── `--mask`: white may change, black is kept, on every provider that takes one; OpenAI's form marks the change by alpha 0 ──
+
+
+def _masked_ref(tmp_path, mode="L", size=(12, 8), light=255):
+    ref, mask = tmp_path / "base.png", tmp_path / "mask.png"
+    Image.new("RGB", (12, 8), (9, 9, 9)).save(ref)
+    image = Image.new(mode, size, 0 if mode == "L" else (0, 0, 0, 0))
+    image.paste(light if mode == "L" else (0, 0, 0, 255), (0, 0, 4, 8))
+    image.save(mask)
+    return ref, mask
+
+
+def test_a_mask_is_sent_transparent_where_the_first_reference_may_change(tmp_path, api):
+    ref, mask = _masked_ref(tmp_path)
+    other = tmp_path / "other.png"
+    Image.new("RGB", (30, 20), (1, 2, 3)).save(other)  # only the first reference is masked: any size
+    assert gen.main(["--provider", "openai", "--prompt", "x", "--out", str(tmp_path / "out.png"), "--ref", str(ref),
+                     "--ref", str(other), "--mask", str(mask), "--report", str(tmp_path / "report.json")]) == 0
+    request, _ = api["calls"][0]
+    assert request.full_url.endswith("/images/edits") and request.data.count(b'name="mask"') == 1
+    part = request.data.split(b'name="mask"; filename="mask.png"\r\nContent-Type: image/png\r\n\r\n')[1]
+    with Image.open(io.BytesIO(part)) as sent:
+        assert sent.format == "PNG" and sent.mode == "RGBA" and sent.size == (12, 8)
+        assert (sent.getpixel((3, 0))[3], sent.getpixel((4, 0))[3]) == (0, 255)
+    record = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))["extra"]["mask"]
+    assert record["path"] == str(mask) and record["editable_pct"] == 33.33
+
+
+def test_no_mask_sends_no_mask_part(tmp_path, api):
+    ref, _ = _masked_ref(tmp_path)
+    result = gen.generate_image("openai", "x", tmp_path / "out.png", refs=[ref])
+    assert b'name="mask"' not in api["calls"][0][0].data and "mask" not in result.extra
+
+
+@pytest.mark.parametrize("make, why", [
+    ({"size": (8, 12)}, "must be the same size"),
+    ({"light": 127}, "no white pixel"),
+    ({"mode": "RGBA"}, "transparent pixels"),  # OpenAI's own form: read as light, it could mean its opposite
+])
+def test_a_mask_that_cannot_be_read_as_one_is_refused_before_anything_is_paid(tmp_path, api, make, why):
+    ref, mask = _masked_ref(tmp_path, **make)
+    with pytest.raises(SystemExit, match=why):
+        gen.generate_image("openai", "x", tmp_path / "out.png", refs=[ref], mask=mask)
+    assert api["calls"] == []
+
+
+def test_a_mask_needs_a_reference_and_a_file(tmp_path, api):
+    ref, mask = _masked_ref(tmp_path)
+    with pytest.raises(SystemExit, match="add the --ref"):
+        gen.generate_image("openai", "x", tmp_path / "out.png", mask=mask)
+    with pytest.raises(SystemExit, match="not a picture that can be read"):
+        gen.generate_image("openai", "x", tmp_path / "out.png", refs=[ref], mask=tmp_path / "none.png")
+    assert api["calls"] == []
+
+
+@pytest.mark.parametrize("provider", ["codex", "grok", "antigravity"])
+def test_a_provider_that_cannot_take_a_mask_refuses_it(tmp_path, api, monkeypatch, provider):
+    monkeypatch.setenv("XAI_API_KEY", "synthetic-xai")
+    monkeypatch.setattr(type(gen._make_provider(provider, keep_session=False)), "generate",
+                        lambda *a, **k: pytest.fail("the provider was called"))
+    ref, mask = _masked_ref(tmp_path)
+    with pytest.raises(SystemExit, match=f"{provider} has no way to take a --mask"):
+        gen.generate_image(provider, "x", tmp_path / "out.png", refs=[ref], mask=mask)
+    assert api["calls"] == []
+
+
 # Two branches: 401/403 the credential, the rest a refusal; which are sent again is tests/gen/test_retry.py's.
 @pytest.mark.parametrize("status", [401, 500])
 def test_api_failure_keeps_existing_output_and_does_not_retry(tmp_path, api, status):
@@ -421,7 +488,7 @@ def test_provider_is_registered_everywhere_a_provider_must_be(api):
     assert isinstance(gen._make_provider("openai", keep_session=False), openai.OpenAIProvider)
     # Each adapter's name is its registered name, in the registry's order: a run's report says `provider` by it.
     assert [codex_provider.CodexProvider.name, grok.GrokProvider.name, openai.OpenAIProvider.name,
-            HiggsfieldProvider.name, AntigravityProvider.name] == list(gen.PROVIDERS)
+            HiggsfieldProvider.name, AntigravityProvider.name, GeminiProvider.name] == list(gen.PROVIDERS)
     # Every registered backend is labelled, so a new one can never be dropped from
     # the workflow surface by a silent positional zip.
     assert set(PROVIDER_LABELS) == set(gen.PROVIDERS)

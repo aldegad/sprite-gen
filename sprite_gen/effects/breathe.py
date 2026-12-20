@@ -79,7 +79,6 @@ AI 개입 0 — 같은 입력이면 항상 같은 출력.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import math
 import sys
 from dataclasses import dataclass
@@ -94,6 +93,7 @@ from sprite_gen.curate.curation import (BREATHE_MODES, BREATHE_PIXEL, BREATHE_RA
                                         normalize_transform, state_breathe)
 from sprite_gen.frames.extract import BORDER_MIN_FRACTION, FRAME_SIDES, own_border, solid_alpha_bbox
 from sprite_gen.frames.folder import cycle_frame_ms, open_frames, publish, reference_frame
+from sprite_gen.util import light_mask
 
 # 강체 경계에서 변형 강도가 0 이 되기까지의 테이퍼 반폭 (콘텐츠 높이 비율).
 # 이 테이퍼가 이음매를 없앤다 — 경계에서 강도가 계단이 아니라 경사로 떨어진다.
@@ -1055,28 +1055,25 @@ def _distance_to(mask: np.ndarray, reach: float) -> np.ndarray:
 
 def read_mask(path: str | Path, size: tuple[int, int], flag: str,
               colours: bool = False) -> tuple[np.ndarray, dict]:
-    """마스크 PNG 를 읽는다 — 밝은(명도 128 이상) 불투명(알파 128 이상) 칸이 그 마스크의 칸이다. 프레임과 같은 크기여야
+    """마스크 PNG 를 읽는다 (`util.light_mask`) — 밝은(명도 128 이상) 불투명(알파 128 이상) 칸이 그 마스크의 칸이다. 프레임과 같은 크기여야
     하고, 칸이 하나도 없으면 조용히 넘기지 않고 거부한다. (마스크, breathe.json 에 실을 기록).
     `colours` 면 마스크는 bool 이 아니라 칸마다 그 색의 무리 번호다 (0 = 칸 아님, 색 0xRRGGBB + 1 — 두 마스크에서 같은 색은 같은
     번호) — 기록에 색 수 `colours` 가 더 실린다."""
     path = Path(path)
     try:
-        data = path.read_bytes()
-        with Image.open(path) as im:
-            la = np.asarray(im.convert("LA"))
-            rgb = np.asarray(im.convert("RGB")) if colours else None
+        read = light_mask.read(path)
     except OSError as exc:
         raise SystemExit(f"breathe: {flag} {path} 를 못 읽는다 ({exc})")
-    if (la.shape[1], la.shape[0]) != tuple(size):
-        raise SystemExit(f"breathe: {flag} {path} 는 {la.shape[1]}x{la.shape[0]} 인데 프레임은 {size[0]}x{size[1]} 이다 — "
+    if read.size != tuple(size):
+        raise SystemExit(f"breathe: {flag} {path} 는 {read.size[0]}x{read.size[1]} 인데 프레임은 {size[0]}x{size[1]} 이다 — "
                          f"같은 크기여야 칸이 맞는다.")
-    mask = (la[..., 0] >= 128) & (la[..., 1] >= 128)
+    mask = read.cells
     if not mask.any():
         raise SystemExit(f"breathe: {flag} {path} 에 칸(밝은 불투명 칸)이 하나도 없다 — 흰 칸이 그 마스크의 칸이다.")
-    record = {"path": str(path), "sha256": hashlib.sha256(data).hexdigest(), "cells": int(mask.sum())}
-    if rgb is None:
+    record = {"path": str(path), "sha256": read.sha256, "cells": int(mask.sum())}
+    if not colours:
         return mask, record
-    rgb = rgb.astype(np.int64)
+    rgb = read.rgb.astype(np.int64)
     groups = np.where(mask, (rgb[..., 0] << 16 | rgb[..., 1] << 8 | rgb[..., 2]) + 1, 0)
     record["colours"] = int(np.unique(groups[mask]).size)
     return groups, record

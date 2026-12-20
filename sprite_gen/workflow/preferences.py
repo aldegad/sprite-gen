@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 
+from sprite_gen.gen import CODEX_UNAVAILABLE_SETTING, PROVIDER_ORDER_SETTING
 from sprite_gen.gen.codex_provider import driver_from
 from sprite_gen.spec.runio import atomic_write_text, publish_guard
 from .catalog import FIELDS, FLOWS, GENERAL_FIELDS, validate_choices, validate_general
@@ -88,6 +89,10 @@ def save_settings(kind: str | None, choices: dict, *, expected_revision: str, cl
                 kept.pop(key, None)
         elif choices:
             profiles[kind] = {**profiles.get(kind, {}), **choices}
+        if CODEX_UNAVAILABLE_SETTING in general:  # one of the two says what comes after codex: the one just given
+            kept.pop(PROVIDER_ORDER_SETTING, None)
+        if PROVIDER_ORDER_SETTING in general:
+            kept.pop(CODEX_UNAVAILABLE_SETTING, None)
         payload = json.dumps({"version": VERSION, "profiles": profiles, "general": {**kept, **general}},
                              ensure_ascii=False, sort_keys=True, indent=2) + "\n"
         if not path.exists() or path.read_text(encoding="utf-8") != payload:

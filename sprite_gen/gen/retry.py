@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """When a provider request that got an answer is sent again, and how long it waits first — one rule
-for every direct provider call: the Anthropic transport of `pixel-draw`, the OpenAI and Grok image
+for every direct provider call: the Anthropic transport of `pixel-draw`, the OpenAI, Grok and Gemini image
 calls of `gen`, the facing check, the clip requests and polls of `video`, and Higgsfield's
 API-key route (`higgsfield`).
 
@@ -12,7 +12,7 @@ spend limit, `ACT_FIRST`) — is returned to the caller as it came. A request th
 could read (the connection broke, the answer broke on the way) is never sent again here: the
 server may have taken it.
 
-What the providers say, read 2026-10-13:
+What the providers say, read 2026-10-13 unless dated:
 
 - Anthropic (platform.claude.com/docs/en/api/errors, /api/rate-limits): 429 `rate_limit_error`
   "Your organization has hit a rate limit", with a `retry-after` header "indicating how long to
@@ -36,6 +36,11 @@ What the providers say, read 2026-10-13:
   429 `account_queue_full` or an endpoint limit — "nothing is created or charged", ask again
   after `Retry-After`. Not sent again: 403 "Insufficient balance" (add funds first), 500 and
   503, which it says to retry later without saying the request was not taken.
+- Gemini (aistudio.google.com/docs/api-errors, read 2026-12-21): 429 `rate_limit_exceeded`
+  "exceeded the per-minute or per-second request or token limit" and `too_many_requests` — "Wait and
+  retry with exponential backoff". Not sent again: 429 `quota_exceeded` (the daily quota), 402
+  `payment_required` "Your Prepay credit balance is depleted ... Don't retry", and 500 and 503, which it
+  says to retry without saying the request was not taken.
 
 The wait: the `retry-after` the answer carries, when it is one this run will wait for
 (`RETRY_AFTER_MAX_SECONDS`; a longer one is not waited out early — the request is not sent
@@ -74,6 +79,7 @@ UNTAKEN: dict[str, frozenset[int]] = {
     address.OPENAI: frozenset({429, 503}),
     address.XAI: frozenset({429}),
     address.HIGGSFIELD: frozenset({429}),
+    address.GEMINI: frozenset({429}),
 }
 ACT_FIRST: dict[str, frozenset[str]] = {
     address.ANTHROPIC: frozenset({"enforced_spend_limit_reached"}),
@@ -81,6 +87,7 @@ ACT_FIRST: dict[str, frozenset[str]] = {
                          "project_spend_limit_exceeded", "organization_usage_limit_exceeded", "insufficient_quota"}),
     address.XAI: frozenset(),
     address.HIGGSFIELD: frozenset(),
+    address.GEMINI: frozenset({"quota_exceeded", "payment_required"}),
 }
 GET_AGAIN = frozenset({429, 500, 502, 503, 504, 529})
 
@@ -103,7 +110,7 @@ def retry_after(headers: Any) -> float | None:
     return seconds if seconds is not None and seconds >= 0 else None
 
 
-def _act_first(provider: str, body: Any) -> bool:
+def act_first(provider: str, body: Any) -> bool:
     error = body.get("error") if isinstance(body, dict) else None
     if not isinstance(error, dict):
         return False
@@ -120,7 +127,7 @@ def again_after(provider: str, method: str, status: int, body: Any, headers: Any
     if method == "GET":
         if status not in GET_AGAIN:
             return None
-    elif status not in UNTAKEN[provider] or _act_first(provider, body):
+    elif status not in UNTAKEN[provider] or act_first(provider, body):
         return None
     said = retry_after(headers)
     if said is None:
