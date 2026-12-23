@@ -6,8 +6,9 @@ the ChatGPT login; an API-key login bills per call and says so), grok (Imagine, 
 Grok login; XAI_API_KEY only without one, billed per call and said), openai
 (Images REST, OPENAI_API_KEY), higgsfield (the `higgsfield` CLI login; its REST
 API key only without one, billed per call and said; `higgsfield_provider`),
-antigravity (the `agy` CLI login, nothing else; `antigravity_provider`) and gemini
-(Nano Banana 3 on the Gemini API, GEMINI_API_KEY, billed per call; `gemini_provider`).
+antigravity (the `agy` CLI login, nothing else; `antigravity_provider`), gemini
+(Nano Banana 3 on the Gemini API, GEMINI_API_KEY, billed per call; `gemini_provider`)
+and gflow (Google Flow through the `gflow` CLI login, nothing else; `gflow_provider`).
 One call = prompt (+ optional refs) -> one verified raw PNG, with an optional
 deterministic transparent chroma post-process. The general `image-gen` skill is a
 thin shuttle over `sprite-gen gen`.
@@ -29,7 +30,7 @@ Transparency is a per-provider strategy (`Provider.transparency`, declared once
 in each adapter): codex `image_gen`, openai and gemini (`background: transparent`) return a
 genuinely transparent PNG when asked (`native`), grok Imagine cannot and is keyed
 out of a chroma background (`chroma`), as are higgsfield, whatever model it runs,
-and antigravity, which saves a JPEG.
+antigravity and gflow, which return RGB/JPEG images.
 `--transparent` follows the provider's strategy unless `--alpha-mode` overrides it.
 
 `--provider cloud` is none of those providers and none of this layer: it hands the request to the opt-in SpriteGen
@@ -39,7 +40,7 @@ not in `PROVIDERS`, so it is never a default, never a provider of `gen-set`, `lo
 provider above reads no cloud sign-in and calls no cloud.
 
 CLI:
-    sprite-gen gen --provider codex|grok|openai|higgsfield|antigravity|gemini --prompt "..." --out DEST.png
+    sprite-gen gen --provider codex|grok|openai|higgsfield|antigravity|gemini|gflow --prompt "..." --out DEST.png
         [--ref REF.png ...] [--transparent [--alpha-mode auto|native|chroma]
         [--chroma-key magenta|green]] [--white-check CHECK.png] [--model ID]
         [--aspect-ratio 1:1] [--quality low|medium|high|xhigh|max|auto]
@@ -84,6 +85,7 @@ from .base import (
     PROVIDER_CLOUD,
     PROVIDER_CODEX,
     PROVIDER_GEMINI,
+    PROVIDER_GFLOW,
     PROVIDER_GROK,
     PROVIDER_HIGGSFIELD,
     PROVIDER_OPENAI,
@@ -105,6 +107,7 @@ from .base import (
 )
 from .antigravity_provider import AntigravityProvider
 from .codex_provider import CodexProvider
+from .gflow_provider import GflowProvider
 from .grok_provider import GrokProvider
 from .higgsfield import MASK_MODELS
 from .higgsfield_provider import HiggsfieldProvider
@@ -113,7 +116,7 @@ from .openai_provider import OpenAIProvider
 from sprite_gen.util.console import utf8_streams
 
 PROVIDERS = (PROVIDER_CODEX, PROVIDER_GROK, PROVIDER_OPENAI, PROVIDER_HIGGSFIELD, PROVIDER_ANTIGRAVITY,
-             PROVIDER_GEMINI)
+             PROVIDER_GEMINI, PROVIDER_GFLOW)
 # `--alpha-mode`: `auto` reads the provider's declared strategy (the SSoT);
 # `native` / `chroma` force one. Forcing `native` on a chroma-only provider fails
 # loud — a strategy the backend cannot execute is not a fallback candidate.
@@ -274,6 +277,8 @@ def _make_provider(name: str, *, keep_session: bool):
         return HiggsfieldProvider()
     if name == PROVIDER_ANTIGRAVITY:
         return AntigravityProvider(keep_session=keep_session)
+    if name == PROVIDER_GFLOW:
+        return GflowProvider()
     raise SystemExit(f"gen: unknown provider {name!r}; expected one of {', '.join(PROVIDERS)}")
 
 
@@ -959,7 +964,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
             "and is billed per call on OPENAI_API_KEY, so it runs only when chosen; higgsfield runs on "
             "the `higgsfield` CLI login, or without one on HF_API_KEY_ID/HF_API_KEY_SECRET, billed per call; "
             "antigravity runs on the `agy` CLI login only; gemini is Nano Banana 3 on the Gemini API, billed per call on "
-            "GEMINI_API_KEY, only when chosen. "
+            "GEMINI_API_KEY, only when chosen; gflow runs on the `gflow` CLI Google Flow login only. "
             f"{PROVIDER_CLOUD} is none of these: the opt-in SpriteGen cloud draws the still on the credits of "
             "`sprite-gen login` (docs/cloud.md), only when named here and never as a default"
         ),
@@ -974,10 +979,11 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         f"{', '.join(MASK_MODELS)}); every other provider refuses it. On openai the mask guides the model and does "
         "not bind it"))
     parser.add_argument("--model", help="the provider's model; on higgsfield a CLI job type (`higgsfield model list "
-                        "--image`, default gpt_image_2_6) or, on the API key, a documented endpoint; on codex and "
+                        "--image`, default gpt_image_2_6) or, on the API key, a documented endpoint; on gflow an image "
+                        "model or alias (`gflow models list`, default nano2); on codex and "
                         "antigravity the driver, the model of the session that calls the picture tool "
                         "(antigravity: one `agy models` lists)")
-    parser.add_argument("--aspect-ratio", help="every provider but codex, which ignores it, e.g. 1:1 16:9 9:16 (openai maps it to a gpt-image size; higgsfield sends it when the model takes it; antigravity takes 1:1 2:3 3:2 3:4 4:3 9:16 16:9; gemini those and 1:4 1:8 4:1 4:5 5:4 8:1 21:9)")
+    parser.add_argument("--aspect-ratio", help="every provider but codex, which ignores it, e.g. 1:1 16:9 9:16 (openai maps it to a gpt-image size; higgsfield sends it when the model takes it; antigravity takes 1:1 2:3 3:2 3:4 4:3 9:16 16:9; gemini those and 1:4 1:8 4:1 4:5 5:4 8:1 21:9; gflow takes 1:1 16:9 9:16 4:3 3:4)")
     parser.add_argument(
         "--quality",
         choices=QUALITIES,
@@ -986,7 +992,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
             "rendering effort billed for this image; openai carries the whole range "
             "(low..max, auto = the model decides) and grok takes low / medium / auto; "
             "higgsfield sends it to a model that declares it (gpt_image_2_6: the whole range); "
-            "codex, antigravity and gemini have none. "
+            "codex, antigravity, gemini and gflow have none. "
             "Omitted = the provider's own default. A provider that cannot honour the "
             "level fails instead of downgrading it"
         ),
@@ -1000,7 +1006,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
             "1k / 1.5k / 2k (tier names, not pixel counts — 1.5k renders 1408px at 1:1). "
             "Omitted = the provider's own default (grok: 1k). higgsfield sends it to a "
             "model that declares that tier; gemini takes 1k and 2k (omitted: 1k). openai sizes from "
-            "--aspect-ratio, and codex and antigravity have no size to set, so they "
+            "--aspect-ratio, and codex, antigravity and gflow have no size tier to set, so they "
             "refuse this flag instead of ignoring it"
         ),
     )
@@ -1020,7 +1026,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         help=(
             "publish a transparent RGBA PNG using the provider's transparency strategy: "
             "codex asks image_gen for real alpha, openai and gemini ask for background=transparent (native), "
-            "grok, higgsfield and antigravity are keyed out of a chroma background"
+            "grok, higgsfield, antigravity and gflow are keyed out of a chroma background"
         ),
     )
     parser.add_argument(

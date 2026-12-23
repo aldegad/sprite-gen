@@ -53,7 +53,7 @@ def test_only_the_verb_table_its_listing_and_gen_reach_the_cloud_package_and_gen
 
 
 def test_the_local_providers_and_their_default_are_as_they_were() -> None:
-    assert gen.PROVIDERS == ("codex", "grok", "openai", "higgsfield", "antigravity", "gemini")
+    assert gen.PROVIDERS == ("codex", "grok", "openai", "higgsfield", "antigravity", "gemini", "gflow")
     assert gen.HARD_DEFAULT_PROVIDER == "codex"
 
 
@@ -144,7 +144,7 @@ def test_the_default_provider_of_gen_is_resolved_as_it_was(monkeypatch, tmp_path
 
 # ---- the five commands as a person runs them, in an environment with none of the local pipeline's programs ----
 
-TOOLS = ("ffmpeg", "img2webp", "rife-ncnn-vulkan", "codex", "grok", "higgsfield", "agy", "node")
+TOOLS = ("ffmpeg", "img2webp", "rife-ncnn-vulkan", "codex", "grok", "higgsfield", "agy", "gflow", "node")
 
 
 @pytest.mark.slow

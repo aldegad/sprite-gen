@@ -26,6 +26,7 @@ from sprite_gen.gen import base, codex_provider, retry, xai
 from sprite_gen.gen.base import GenRequest
 from sprite_gen.gen.antigravity_provider import AntigravityProvider
 from sprite_gen.gen.gemini_provider import GeminiProvider
+from sprite_gen.gen.gflow_provider import GflowProvider
 from sprite_gen.gen.higgsfield_provider import HiggsfieldProvider
 from sprite_gen.workflow import access
 from sprite_gen.workflow import guide as guide_mod
@@ -488,7 +489,8 @@ def test_provider_is_registered_everywhere_a_provider_must_be(api):
     assert isinstance(gen._make_provider("openai", keep_session=False), openai.OpenAIProvider)
     # Each adapter's name is its registered name, in the registry's order: a run's report says `provider` by it.
     assert [codex_provider.CodexProvider.name, grok.GrokProvider.name, openai.OpenAIProvider.name,
-            HiggsfieldProvider.name, AntigravityProvider.name, GeminiProvider.name] == list(gen.PROVIDERS)
+            HiggsfieldProvider.name, AntigravityProvider.name, GeminiProvider.name,
+            GflowProvider.name] == list(gen.PROVIDERS)
     # Every registered backend is labelled, so a new one can never be dropped from
     # the workflow surface by a silent positional zip.
     assert set(PROVIDER_LABELS) == set(gen.PROVIDERS)
