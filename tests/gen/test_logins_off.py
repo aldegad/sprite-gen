@@ -48,7 +48,7 @@ def test_logins_off_runs_on_the_key_with_a_login_file_present(tmp_path, monkeypa
 
 
 def test_logins_off_never_looks_at_the_grok_home(monkeypatch) -> None:
-    monkeypatch.setenv("GROK_HOME", "  ")  # read, this is refused (`xai.grok_home`)
+    monkeypatch.setenv("GROK_HOME", "  ")  # read, this is refused (`account_pool.call_home`)
     credential = xai.resolve_credential(env={"SPRITE_GEN_LOGINS": "off", "XAI_API_KEY": "door-token"}, now=NOW)
     assert credential.source == xai.AUTH_SOURCE_API_KEY
 

@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Which Codex home a codex call runs on (docs/gen.md "Codex accounts from an account pool").
+"""Which account a codex or grok call runs on (docs/gen.md "Accounts from an account pool").
 
-`CODEX_HOME` set is the user's choice: used as it is, never moved. Without it, an account pool on PATH (the Kuma Studio
-CLI) is asked which account a codex call runs on, and answers the account and its home; an account the pool already
-reads as spent is moved off before it answers. A call the pool's account refused for its usage limit is handed back
-to the pool once and runs again where the pool moves it. With no other account with room, the call ends as a codex
-whose usage is used up always did: the question and exit 75. Without a pool, codex's own default home, as before.
+`CODEX_HOME` or `GROK_HOME` set is the user's choice: used as it is, never moved. Without it, an account pool on PATH
+(the Kuma Studio CLI) is asked which account a call runs on, and answers the account and its home; an account the pool
+already reads as spent is moved off before it answers. A call the pool's account refused for its usage limit is handed
+back to the pool once and runs again where the pool moves it. With no other account with room, the call ends as one
+whose usage is used up always did: for codex the question and exit 75. Without a pool, the engine's own default home,
+as before.
 
-Nothing runs here: the pool and codex are a stand-in that answers as each does (the pool's JSON lines are the ones
+Nothing runs here: the pool, codex and xAI are stand-ins that answer as each does (the pool's JSON lines are the ones
 `kuma engine-account call-home` and `call-refused` print), and every account home is a temporary directory.
 """
 from __future__ import annotations
@@ -23,7 +24,7 @@ import pytest
 from PIL import Image
 
 from sprite_gen import gen
-from sprite_gen.gen import base, codex_accounts, codex_provider
+from sprite_gen.gen import account_pool, base, codex_provider, facing_vision, grok_provider, retry, video, xai
 from sprite_gen.gen.base import GenRequest, verify_png
 
 POOL = "/opt/account-pool/bin/kuma"
@@ -108,9 +109,9 @@ def fleet(tmp_path, monkeypatch) -> Fleet:
     """An account pool on PATH and asked (the suite turns it off everywhere else), no CODEX_HOME, and codex."""
     fleet = Fleet(tmp_path)
     monkeypatch.delenv("CODEX_HOME", raising=False)
-    monkeypatch.setenv(codex_accounts.POOL_ENV, "on")
+    monkeypatch.setenv(account_pool.POOL_ENV, "on")
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: fleet.user_home))
-    monkeypatch.setattr(codex_accounts, "_pool_binary", lambda: POOL)
+    monkeypatch.setattr(account_pool, "_pool_binary", lambda: POOL)
     monkeypatch.setattr(codex_provider.subprocess, "run", fleet.run)
     return fleet
 
@@ -210,7 +211,7 @@ def test_a_codex_home_the_user_named_is_used_as_it_is_and_never_moved(tmp_path, 
 
 
 def test_without_a_pool_on_path_the_call_runs_on_codexs_own_home_as_before(tmp_path, fleet, monkeypatch):
-    monkeypatch.setattr(codex_accounts, "_pool_binary", lambda: None)
+    monkeypatch.setattr(account_pool, "_pool_binary", lambda: None)
     run = _generate(tmp_path)
     assert fleet.execs() == ["default"] and fleet.pool_calls() == []
     assert "account" not in run.extra and "account_moves" not in run.extra
@@ -221,11 +222,11 @@ def test_without_a_pool_on_path_the_call_runs_on_codexs_own_home_as_before(tmp_p
 
 
 def test_the_pool_turned_off_is_not_asked_and_an_unknown_value_is_refused(tmp_path, fleet, monkeypatch):
-    monkeypatch.setenv(codex_accounts.POOL_ENV, "off")
+    monkeypatch.setenv(account_pool.POOL_ENV, "off")
     _generate(tmp_path)
     assert fleet.execs() == ["default"] and fleet.pool_calls() == []
-    monkeypatch.setenv(codex_accounts.POOL_ENV, "maybe")
-    with pytest.raises(SystemExit, match=codex_accounts.POOL_ENV):
+    monkeypatch.setenv(account_pool.POOL_ENV, "maybe")
+    with pytest.raises(SystemExit, match=account_pool.POOL_ENV):
         _generate(tmp_path)
 
 
@@ -272,3 +273,181 @@ def test_the_facing_check_reads_on_the_account_the_pool_answers(tmp_path, fleet,
     answer, _ = facing_vision.codex_inspect(image, tmp_path)
     assert answer == "left"
     assert os.path.realpath(seen["env"]["CODEX_HOME"]) == os.path.realpath(fleet.homes["account-b"])
+
+
+# --- grok: the login a call to xAI is sent with -------------------------------------------------------------------
+
+USED_UP = (402, {"code": "personal-team-blocked:spending-limit",
+                 "error": "You have run out of credits or need a Grok subscription. Add credits at "
+                          "https://grok.com/?_s=usage or upgrade at https://grok.com/supergrok."})
+MP4 = b"\x00\x00\x00\x18ftypisom" + b"\x00" * 64
+
+
+class GrokFleet:
+    """The pool and xAI as a grok call meets them: each account's login is `token-<account>` in its home; `spent` names
+    the accounts whose requests xAI refuses because their usage is used up. `asked` keeps the pool's calls (argv after
+    the binary), `sent` each request to xAI: (method, account)."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.user_home = tmp_path / "user"
+        self.homes = {"default": self.user_home / ".grok", "account-b": tmp_path / "accounts" / "account-b"}
+        for account, home in self.homes.items():
+            home.mkdir(parents=True)
+            self.sign_in(account)
+        self.spent: set[str] = set()
+        self.call_home: dict = self.answer("default")
+        self.call_refused: dict = {"engine": "grok", "moved": True, **self.where("account-b"), "from": "default"}
+        self.poll: tuple[int, dict] = (200, {"status": "done", "video": {"url": "https://vidgen.x.ai/v/1.mp4"}})
+        self.pool_exit = 0
+        self.asked: list[list[str]] = []
+        self.sent: list[tuple[str, str]] = []
+
+    def sign_in(self, account: str, expires_at: str = "2999-01-01T00:00:00Z") -> None:
+        entry = {"key": f"token-{account}", "expires_at": expires_at}
+        (self.homes[account] / "auth.json").write_text(json.dumps({"https://auth.x.ai::client": entry}),
+                                                       encoding="utf-8")
+
+    def where(self, account: str) -> dict:
+        return {"account": account, "home": None if account == "default" else str(self.homes[account])}
+
+    def answer(self, account: str, **more) -> dict:
+        return {"engine": "grok", **self.where(account), "moved": False, "spent": None, **more}
+
+    def run(self, cmd, **_):
+        assert cmd[0] == POOL, f"no grok process is ever started: {cmd}"
+        self.asked.append(list(cmd[1:]))
+        answer = self.call_home if cmd[2] == "call-home" else self.call_refused
+        return SimpleNamespace(returncode=self.pool_exit, stdout="" if self.pool_exit else json.dumps(answer),
+                               stderr="kuma engine-account call-home codex [--json]\n" if self.pool_exit else "")
+
+    def http(self, method, url, token, body, **_):
+        account = token.removeprefix("token-")
+        self.sent.append((method, account))
+        if account in self.spent:
+            return USED_UP
+        if method == "GET":
+            return self.poll
+        if url.endswith("/responses"):
+            return 200, {"model": "grok", "output": [{"type": "message", "content": [
+                {"type": "output_text", "text": "right"}]}]}
+        return 200, {"request_id": "req-1"} if "/videos/" in url else {"data": [{"b64_json": _png_base64()}]}
+
+
+@pytest.fixture
+def grok(tmp_path, monkeypatch) -> GrokFleet:
+    """An account pool on PATH and asked, neither GROK_HOME nor a key, and xAI."""
+    fleet = GrokFleet(tmp_path)
+    for name in ("GROK_HOME", "XAI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(account_pool.POOL_ENV, "on")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fleet.user_home))
+    monkeypatch.setattr(account_pool, "_pool_binary", lambda: POOL)
+    monkeypatch.setattr(account_pool.subprocess, "run", fleet.run)
+    monkeypatch.setattr(xai, "http_json", fleet.http)
+    monkeypatch.setattr(video, "http_json", fleet.http)
+    monkeypatch.setattr(video, "http_download", lambda url, token, **_: MP4)
+    monkeypatch.setattr(retry, "_sleep", lambda _: pytest.fail("a used-up login is never asked again after a wait"))
+    return fleet
+
+
+def _picture(tmp_path: Path):
+    return grok_provider.GrokProvider().generate(GenRequest(prompt="a mushroom", raw=tmp_path / "raw.png"), tmp_path)
+
+
+def _clip(tmp_path: Path, **more):
+    still = tmp_path / "still.png"
+    Image.new("RGB", (8, 8), (255, 120, 0)).save(still)
+    return video.generate_video(video.VideoRequest(image=still, prompt="sway", out=tmp_path / "clip.mp4"), **more)
+
+
+def test_a_grok_call_is_sent_with_the_login_of_the_account_the_pool_names(tmp_path, grok):
+    grok.call_home = grok.answer("account-b", moved=True, **{"from": "default"}, spent={"account": "default", **SPENT})
+    run = _picture(tmp_path)
+    assert grok.asked == [["engine-account", "call-home", "grok", "--json"]]
+    assert grok.sent == [("POST", "account-b")]
+    assert run.extra["auth_source"] == "grok-login" and run.extra["account"] == "account-b"
+    assert run.extra["account_moves"] == [{"from": "default", "to": "account-b", "cause": "spent",
+                                           "window": "sevenDay", "resets_at": SPENT["resetsAt"]}]
+
+
+def test_a_clip_refused_for_used_up_usage_is_asked_for_and_fetched_on_the_account_the_pool_moved_it_to(tmp_path, grok,
+                                                                                                        capsys):
+    grok.spent = {"default"}
+    result = _clip(tmp_path)
+    assert grok.sent == [("POST", "default"), ("POST", "account-b"), ("GET", "account-b")]
+    refused = grok.asked[1]
+    assert refused[:6] == ["engine-account", "call-refused", "grok", "--account", "default", "--started-at"]
+    assert refused[6].isdigit() and refused[7:] == ["--json"]
+    assert result.to_dict()["extra"] == {"account": "account-b", "account_moves": [
+        {"from": "default", "to": "account-b", "cause": "usage-limit"}]}
+    err = capsys.readouterr().err
+    assert "[gen] grok: account default hit its usage limit; the account pool runs the call again on account account-b" in err
+    assert "token-" not in err
+
+
+def test_a_vision_check_moves_as_a_picture_does(tmp_path, grok):
+    grok.spent = {"default"}
+    still = tmp_path / "still.png"
+    Image.new("RGB", (8, 8), (255, 120, 0)).save(still)
+    text, metadata = facing_vision.grok_inspect(still)
+    assert text == "right" and metadata["account"] == "account-b"
+    assert grok.sent == [("POST", "default"), ("POST", "account-b")]
+
+
+def test_with_no_other_account_with_room_a_picture_ends_as_used_up_and_a_provider_order_goes_on(tmp_path, grok):
+    grok.spent, grok.call_refused = {"default"}, {"engine": "grok", "moved": False, "reason": "no-room"}
+    with pytest.raises(base.ProviderCannotRun) as refused:
+        _picture(tmp_path)
+    assert refused.value.cause == base.CAUSE_USAGE and "(HTTP 402)" in str(refused.value)
+    assert grok.sent == [("POST", "default")] and len(grok.asked) == 2
+
+
+def test_a_second_grok_refusal_is_not_moved_again(tmp_path, grok):
+    grok.spent = {"default", "account-b"}
+    with pytest.raises(SystemExit, match=r"\(HTTP 402\) code=personal-team-blocked:spending-limit"):
+        _clip(tmp_path)
+    assert grok.sent == [("POST", "default"), ("POST", "account-b")]
+    assert [argv[1] for argv in grok.asked] == ["call-home", "call-refused"]
+
+
+def test_a_clip_left_unfinished_names_the_home_of_the_account_it_is_on(tmp_path, grok):
+    grok.spent, grok.poll = {"default"}, (200, {"status": "pending"})
+    with pytest.raises(video.GenerationUnfinished) as left:
+        _clip(tmp_path, poll_timeout=0.01, sleep=lambda _: None)
+    assert f"`GROK_HOME={grok.homes['account-b']} sprite-gen video-resume --request-id req-1 " in str(left.value)
+
+
+def test_a_grok_home_the_user_named_is_used_as_it_is_and_never_moved(tmp_path, grok, monkeypatch):
+    monkeypatch.setenv("GROK_HOME", str(grok.homes["account-b"]))
+    grok.spent = {"account-b"}
+    with pytest.raises(base.ProviderCannotRun):
+        _picture(tmp_path)
+    assert grok.sent == [("POST", "account-b")] and grok.asked == []
+
+
+def test_a_pool_that_does_not_answer_for_grok_leaves_groks_own_home(tmp_path, grok, capsys):
+    grok.pool_exit = 2  # a Kuma Studio that answers for codex alone says its usage
+    run = _picture(tmp_path)
+    assert grok.sent == [("POST", "default")] and "account" not in run.extra
+    assert "the account pool did not answer (exit 2" in capsys.readouterr().err
+
+
+def test_an_account_of_the_pool_with_no_login_is_never_a_reason_to_bill_the_key(tmp_path, grok, monkeypatch):
+    monkeypatch.setenv("XAI_API_KEY", "console-key")
+    grok.call_home = grok.answer("account-b")
+    (grok.homes["account-b"] / "auth.json").unlink()
+    with pytest.raises(base.ProviderCannotRun, match="account account-b, which has no grok login") as refused:
+        _picture(tmp_path)
+    assert f"`GROK_HOME={grok.homes['account-b']} grok login`" in str(refused.value) and grok.sent == []
+    # Grok's own home with no login is a machine that never signed in: the key, as before.
+    grok.call_home = grok.answer("default")
+    (grok.homes["default"] / "auth.json").unlink()
+    assert xai.resolve_credential().source == xai.AUTH_SOURCE_API_KEY
+
+
+def test_an_expired_login_of_the_pools_account_is_refreshed_in_its_own_home(tmp_path, grok):
+    grok.call_home = grok.answer("account-b")
+    grok.sign_in("account-b", "2001-01-01T00:00:00Z")
+    with pytest.raises(base.ProviderCannotRun, match="expired") as refused:
+        _picture(tmp_path)
+    assert f"`GROK_HOME={grok.homes['account-b']} {xai.GROK_REFRESH_COMMAND}`" in str(refused.value)

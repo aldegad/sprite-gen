@@ -484,7 +484,7 @@ def run_on_default(verb: str, provider: str | None, call: Callable[[str, str, di
     The one place a call that names no provider is resolved (`gen`, `logo`). A provider that cannot run here
     (`base.ProviderCannotRun`: not signed in, or its usage used up) hands the call to the next, said on stderr; after
     the last, the question. Every other failure ends the call where it is. A named provider runs as named: no order is
-    read for it, and a named codex whose usage is used up wherever it may run (`codex_accounts`) ends with the
+    read for it, and a named codex whose usage is used up wherever it may run (`account_pool`) ends with the
     question."""
     if provider is not None:
         try:

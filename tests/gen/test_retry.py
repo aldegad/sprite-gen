@@ -59,6 +59,7 @@ SPEND_CAP = {"type": "error", "error": {"type": "rate_limit_error", "message": "
     ("openai", 429, {"error": {"code": "organization_usage_limit_exceeded"}}, False),
     ("openai", 429, {"error": {"type": "insufficient_quota"}}, False),
     ("xai", 429, {"code": "resource-exhausted"}, True),
+    ("xai", 429, {"code": "personal-team-blocked:spending-limit", "error": "out of credits"}, False),
     ("xai", 500, {}, False),
     ("xai", 503, {}, False),
 ])

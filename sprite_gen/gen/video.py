@@ -619,12 +619,16 @@ class _Published:
     polls_unanswered: int
     downloads: int
     elapsed_seconds: float
+    extra: dict[str, Any] = field(default_factory=dict)  # the account an account pool ran it on (`xai.Credential.report`)
 
 
-def _ask_again(request_id: str, out: Path, provider: str = PROVIDER_GROK) -> str:
-    # `request_id=<id>` is what a caller reads the request off the line by; the command is the same ask.
+def _ask_again(request_id: str, out: Path, provider: str = PROVIDER_GROK, credential: Credential | None = None) -> str:
+    # `request_id=<id>` is what a caller reads the request off the line by; the command is the same ask. A request made
+    # on an account pool's account is that account's: the pool may name another one by then, so its home is named here.
     named = "" if provider == PROVIDER_GROK else f" --provider {provider}"
-    return (f"ask for request_id={request_id} again with `sprite-gen video-resume{named} --request-id "
+    home = credential.home if credential is not None else None
+    pinned = f"GROK_HOME={shlex.quote(str(home.root))} " if home is not None and home.account is not None else ""
+    return (f"ask for request_id={request_id} again with `{pinned}sprite-gen video-resume{named} --request-id "
             f"{shlex.quote(request_id)} --out {shlex.quote(str(out))}` instead of submitting a new request; "
             "nothing was written")
 
@@ -666,8 +670,9 @@ def _submit_poll_publish(
     # some of the poll timeout, which counts from the first send.
     started = time.monotonic()
     timeout = POLL_TIMEOUT_SECONDS if poll_timeout is None else poll_timeout
-    status, reply, _sends = post(call, address.url(address.XAI, f"/videos/{endpoint}"), credential.token, body, who="xai", label=verb,
-                                 sleep=sleep, deadline=started + timeout)
+    # The credential that answers is the request's: its account is the one that is asked for the clip.
+    status, reply, _sends, credential = post(call, address.url(address.XAI, f"/videos/{endpoint}"), credential, body,
+                                             who="xai", label=verb, sleep=sleep, deadline=started + timeout)
     if status in (401, 403):
         raise SystemExit(
             f"{verb}: xAI rejected the credential ({credential.source}) with HTTP {status}: {_error_detail(reply, credential.token)}\n"
@@ -718,6 +723,7 @@ def _poll_publish(
     duration_reported: float | None = None
     model_reported: str | None = None
     final: dict[str, Any] = {}
+    ask_again = _ask_again(request_id, out, credential=credential)
 
     def unfinished(line: str, http: int | None, poll_status: Any, lost: str | None,
                    last_download: dict[str, Any] | None = None) -> GenerationUnfinished:
@@ -731,7 +737,7 @@ def _poll_publish(
     if retry.too_late(deadline):
         # The POST is not cut by the deadline (its answer is the one way to the id); this one came after it.
         raise unfinished(f"was accepted after the poll timeout ({timeout:g}s) had run out, before any poll; "
-                         f"it may still finish and be billed — {_ask_again(request_id, out)}", None, None, None)
+                         f"it may still finish and be billed — {ask_again}", None, None, None)
     while True:
         polls += 1
         lost: str | None = None
@@ -767,7 +773,7 @@ def _poll_publish(
             fix = rejected_fix(credential)
             raise unfinished(
                 f"was accepted, but xAI rejected the credential ({credential.source}) on poll {polls} (answer {http}); "
-                f"it may still finish and be billed — {fix}, then {_ask_again(request_id, out)}",
+                f"it may still finish and be billed — {fix}, then {ask_again}",
                 http, poll_status, None,
             )
         elif http not in (200, 202) or poll_status in _FAILED_STATUSES:
@@ -799,14 +805,14 @@ def _poll_publish(
             stopped = f"was accepted, but its polls {last} until the poll timeout ({timeout:g}s, {polls} polls)"
         else:
             stopped = f"still {poll_status!r} after {polls} polls — poll timeout"
-        raise unfinished(f"{stopped}; it may still finish and be billed — {_ask_again(request_id, out)}",
+        raise unfinished(f"{stopped}; it may still finish and be billed — {ask_again}",
                          http, poll_status, lost)
 
     if not (isinstance(video_url, str) and video_url.lower().startswith(("https://", "http://"))):
         # Done is xAI's word that the clip is made, so it may be billed: a poll that names nothing to download
         # (no url, an empty one, not a web address) ends naming the request, and video-resume polls it afresh.
         raise unfinished(f"is done, but its poll named no video url to download; the clip is made and may be billed — "
-                         f"{_ask_again(request_id, out)}", http, poll_status, None)
+                         f"{ask_again}", http, poll_status, None)
     # The clip is made: whatever stops its download, the run ends naming the request, never a second purchase.
     while True:
         downloads += 1
@@ -824,7 +830,7 @@ def _poll_publish(
             # Bytes read whole that are not an mp4 are no verdict of xAI's on the request (that is
             # respect_moderation, above) and the same URL brings the same bytes: video-resume asks for a fresh one.
             raise unfinished(f"is done, but its download brought {len(data)} bytes that are not an mp4 (no ftyp box); "
-                             f"the clip is made and may be billed — {_ask_again(request_id, out)}", http, poll_status, None,
+                             f"the clip is made and may be billed — {ask_again}", http, poll_status, None,
                              {"http": None, "error": "not an mp4 (no ftyp box)", "bytes": len(data)})
         again = said is not None or refused in retry.GET_AGAIN
         wait = retry.backoff(downloads)
@@ -849,7 +855,7 @@ def _poll_publish(
         elif again:
             failure += f" until the poll timeout ({timeout:g}s, {downloads} attempt{'s' if downloads > 1 else ''})"
         raise unfinished(f"is done, but its download {failure}; the clip is made and may be billed — "
-                         f"{_ask_again(request_id, out)}", http, poll_status, None,
+                         f"{ask_again}", http, poll_status, None,
                          {"http": refused, **({"error": said} if said is not None else {})})
     elapsed = time.monotonic() - started
 
@@ -866,7 +872,7 @@ def _poll_publish(
     return _Published(
         data=data, request_id=request_id, model=model_reported, duration_reported=duration_reported,
         host=_redact_host(video_url), polls=polls, polls_refused=polls_refused, polls_unanswered=polls_unanswered,
-        downloads=downloads, elapsed_seconds=elapsed,
+        downloads=downloads, elapsed_seconds=elapsed, extra=credential.report(),
     )
 
 
@@ -947,6 +953,7 @@ def generate_video(
         generate_audio=request.generate_audio,
         mode=request.mode,
         inputs=inputs,
+        extra=published.extra,
         facing=facing_report,
     )
 
@@ -1029,7 +1036,7 @@ def extend_video(
         polls_refused=published.polls_refused, polls_unanswered=published.polls_unanswered,
         downloads=published.downloads, duration_requested=request.duration, duration_reported=published.duration_reported, host=published.host,
         prompt=request.prompt, mode=MODE_EXTEND, inputs={"video": str(clip)}, input_duration=input_seconds,
-        output_duration=measured.get("output"),
+        output_duration=measured.get("output"), extra=published.extra,
     )
 
 
@@ -1093,7 +1100,7 @@ def edit_video(
         polls_refused=published.polls_refused, polls_unanswered=published.polls_unanswered,
         downloads=published.downloads, duration_requested=0, duration_reported=published.duration_reported, host=published.host,
         prompt=request.prompt, mode=MODE_EDIT, inputs={"video": str(clip)}, input_duration=input_seconds,
-        output_duration=measured.get("output"),
+        output_duration=measured.get("output"), extra=published.extra,
     )
 
 
@@ -1142,6 +1149,7 @@ def resume_video(
         auth_source=credential.source, elapsed_seconds=published.elapsed_seconds, polls=published.polls,
         polls_refused=published.polls_refused, polls_unanswered=published.polls_unanswered,
         downloads=published.downloads, duration_requested=None, duration_reported=published.duration_reported, host=published.host, mode=MODE_RESUME,
+        extra=published.extra,
     )
 
 
