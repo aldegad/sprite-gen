@@ -2,9 +2,9 @@
 
 All notable public changes to `sprite-gen` are recorded here. Versions track the `version:` field in `SKILL.md` and `pyproject.toml`.
 
-## Unreleased
+## v4.8.0 - Grok calls run on the account the pool names, and a provider order goes on past a used-up Grok
 
-**A Grok call on a machine with Kuma Studio now runs on the account its account pool names, where it always ran on `~/.grok`. `GROK_HOME` or `SPRITE_GEN_ACCOUNT_POOL=off` keeps it where it was. No new dependency.**
+**Upgrading from 4.7.0: a Grok call on a machine with Kuma Studio now runs on the account its account pool names, where it always ran on `~/.grok`. `GROK_HOME` or `SPRITE_GEN_ACCOUNT_POOL=off` keeps it where it was. No new dependency.**
 
 ### Images and video
 
