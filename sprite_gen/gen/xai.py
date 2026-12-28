@@ -3,24 +3,27 @@
 
 The user's Grok subscription login takes precedence over XAI_API_KEY. The key
 is used only when no login file exists, or when SPRITE_GEN_LOGINS=off reads no
-login (`base.logins_on`). The Grok CLI alone writes/refreshes that login. Never
-spawn an agent or switch sources after a login failure. Where the calls go is
-`address` ("xai"), read at each call.
+login (`base.logins_on`). Which login: the one in the home a grok call runs on
+(`account_pool.call_home`: `GROK_HOME`, else an account pool's account, else
+`~/.grok`); a request an account of the pool refused for its used-up usage goes
+once more on the account the pool moves it to (`post`). The Grok CLI alone
+writes/refreshes a login. Never spawn an agent or switch sources after a login
+failure. Where the calls go is `address` ("xai"), read at each call.
 """
 from __future__ import annotations
 
 import http.client
 import json
 import os
+import shlex
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
-from . import address, refusal, retry
+from . import account_pool, address, refusal, retry
 from .base import CAUSE_LOGIN, LOGINS_ENV, LOGINS_OFF, ProviderCannotRun, env_api_key, logins_on
 
 AUTH_ENV = "XAI_API_KEY"
@@ -40,15 +43,12 @@ HTTP_TIMEOUT_SECONDS = 120
 GROK_REFRESH_COMMAND = "grok models"
 GROK_REFRESH_WHERE = "from an empty directory (e.g. `cd \"$(mktemp -d)\"`)"
 GROK_LOGIN_COMMAND = "grok login"
+LOGIN_FILE = "auth.json"  # in the grok home
 
 
-def grok_home() -> Path:
-    configured = os.environ.get("GROK_HOME")
-    if configured is None:
-        return Path.home() / ".grok"
-    if not configured.strip():
-        raise SystemExit("xai: GROK_HOME is set but empty; refusing to guess the grok home")
-    return Path(configured).expanduser().resolve()
+def at_home(home: account_pool.EngineHome | None, command: str) -> str:
+    """`command` as it is typed for the login of `home`: with GROK_HOME in front where that is not grok's own default."""
+    return command if home is None or not home.env else f"GROK_HOME={shlex.quote(str(home.root))} {command}"
 
 
 @dataclass(frozen=True)
@@ -56,6 +56,11 @@ class Credential:
     token: str = field(repr=False)
     source: str  # AUTH_SOURCE_API_KEY | AUTH_SOURCE_GROK_LOGIN
     expires_at: str | None = None
+    home: account_pool.EngineHome | None = None  # where a login was read; None for a key
+
+    def report(self) -> dict[str, Any]:
+        """The account an account pool ran the call on, as the report keeps it; nothing without one."""
+        return {} if self.home is None else self.home.report()
 
 
 def _parse_expiry(raw: str) -> datetime:
@@ -68,11 +73,12 @@ def _parse_expiry(raw: str) -> datetime:
     return parsed
 
 
-def _load_grok_login(auth_path: Path, *, now: datetime) -> Credential:
+def _load_grok_login(home: account_pool.EngineHome, *, now: datetime) -> Credential:
+    auth_path, sign_in = home.root / LOGIN_FILE, at_home(home, GROK_LOGIN_COMMAND)
     if not auth_path.is_file():
         raise SystemExit(
             f"xai: grok login path {auth_path} is not a readable file; "
-            f"run `{GROK_LOGIN_COMMAND}`. Refusing API-credit fallback."
+            f"run `{sign_in}`. Refusing API-credit fallback."
         )
     try:
         auth = json.loads(auth_path.read_text(encoding="utf-8"))
@@ -83,12 +89,12 @@ def _load_grok_login(auth_path: Path, *, now: datetime) -> Credential:
         raise SystemExit(
             f"xai: grok login file {auth_path} holds {len(entries)} account entr"
             f"{'y' if len(entries) == 1 else 'ies'}; expected exactly one — refusing to pick one silently. "
-            f"Run `{GROK_LOGIN_COMMAND}` to reset it."
+            f"Run `{sign_in}` to reset it."
         )
     entry = entries[0]
     token = entry.get("key")
     if not isinstance(token, str) or not token.strip():
-        raise SystemExit(f"xai: grok login file {auth_path} has no access token; run `{GROK_LOGIN_COMMAND}`.")
+        raise SystemExit(f"xai: grok login file {auth_path} has no access token; run `{sign_in}`.")
     expires_at = entry.get("expires_at")
     if isinstance(expires_at, str) and expires_at.strip():
         try:
@@ -98,12 +104,13 @@ def _load_grok_login(auth_path: Path, *, now: datetime) -> Credential:
         if expiry <= now:
             raise ProviderCannotRun(
                 f"xai: the grok login token expired at {expires_at} (now {now.isoformat()}); nothing was uploaded.\n"
-                f"  refresh it with `{GROK_REFRESH_COMMAND}` run {GROK_REFRESH_WHERE} — a non-agent round-trip; "
-                f"never a bare prompt like `grok -p …`, which starts the coding agent in your cwd — "
-                f"or sign in again with `{GROK_LOGIN_COMMAND}`. This tool never rewrites {auth_path} itself.",
+                f"  refresh it with `{at_home(home, GROK_REFRESH_COMMAND)}` run {GROK_REFRESH_WHERE} — a non-agent "
+                f"round-trip; never a bare prompt like `grok -p …`, which starts the coding agent in your cwd — "
+                f"or sign in again with `{sign_in}`. This tool never rewrites {auth_path} itself.",
                 cause=CAUSE_LOGIN, said=f"the grok login expired at {expires_at}",
             )
-    return Credential(token=token, source=AUTH_SOURCE_GROK_LOGIN, expires_at=expires_at if isinstance(expires_at, str) else None)
+    return Credential(token=token, source=AUTH_SOURCE_GROK_LOGIN,
+                      expires_at=expires_at if isinstance(expires_at, str) else None, home=home)
 
 
 def resolve_credential(*, env: dict[str, str] | None = None, now: datetime | None = None) -> Credential:
@@ -119,7 +126,11 @@ def resolve_credential(*, env: dict[str, str] | None = None, now: datetime | Non
             f"xai: no xAI credential — {LOGINS_ENV}=off reads no grok login and {AUTH_ENV} is not set.\n"
             f"  export {AUTH_ENV}=<your xAI console key>, or unset {LOGINS_ENV} to use a grok login.",
             cause=CAUSE_LOGIN, said=f"{LOGINS_OFF} and {AUTH_ENV} is not set")
-    auth_path = grok_home() / "auth.json"
+    return _login_or_key(account_pool.call_home(account_pool.GROK), env, now)
+
+
+def _login_or_key(home: account_pool.EngineHome, env: Mapping[str, str], now: datetime) -> Credential:
+    auth_path = home.root / LOGIN_FILE
     # Only absence allows the API key. Broken links/directories are invalid
     # logins too, not permission to switch to another billing source.
     try:
@@ -129,7 +140,13 @@ def resolve_credential(*, env: dict[str, str] | None = None, now: datetime | Non
     except OSError as exc:
         raise SystemExit(f"xai: cannot inspect grok login file {auth_path}; refusing API-credit fallback") from exc
     else:
-        return _load_grok_login(auth_path, now=now)
+        return _load_grok_login(home, now=now)
+    if home.account is not None and home.env:
+        # The pool named an account of its own: one with no login is that account's to sign in, not a reason to bill a key.
+        raise ProviderCannotRun(
+            f"xai: the account pool runs this call on account {home.account}, which has no grok login at {auth_path}.\n"
+            f"  sign it in with `{at_home(home, GROK_LOGIN_COMMAND)}`.",
+            cause=CAUSE_LOGIN, said=f"account {home.account} of the account pool has no grok login")
     api_key = env_api_key(AUTH_ENV, env, who="xai")
     if api_key:
         return Credential(token=api_key, source=AUTH_SOURCE_API_KEY)
@@ -145,22 +162,41 @@ def rejected_fix(credential: Credential) -> str:
     """What to do when xAI rejects `credential` (401/403), for every Grok call: a login is refreshed by a
     non-agent round-trip or signed in again; a key is checked."""
     if credential.source == AUTH_SOURCE_GROK_LOGIN:
-        return f"refresh the login with `{GROK_REFRESH_COMMAND}` run {GROK_REFRESH_WHERE} or `{GROK_LOGIN_COMMAND}`"
+        return (f"refresh the login with `{at_home(credential.home, GROK_REFRESH_COMMAND)}` run {GROK_REFRESH_WHERE} "
+                f"or `{at_home(credential.home, GROK_LOGIN_COMMAND)}`")
     return f"check the {AUTH_ENV} value"
 
 
 HttpCall = Callable[[str, str, str, dict | None], tuple[int, Any]]
 
 
-def post(call: HttpCall, url: str, token: str, body: dict, *, who: str, label: str,
-         sleep: Callable[[float], None] | None = None, deadline: float | None = None) -> tuple[int, Any, int]:
+def post(call: HttpCall, url: str, credential: Credential, body: dict, *, who: str, label: str,
+         sleep: Callable[[float], None] | None = None,
+         deadline: float | None = None) -> tuple[int, Any, int, Credential]:
     """POST `body` with `call` (as http_json), and again after a refusal `retry` sends again within `deadline`,
-    the call's time limit (which `call` reads by only when the caller hands it too): (status, answer, sends).
-    xAI documents 429 alone as a request not taken, and no retry-after, so http_json keeps no headers."""
-    status, reply, _headers, sends = retry.ask(lambda: (*call("POST", url, token, body), None), provider=address.XAI,
-                                               who=who, label=label, sleep=sleep, kind=refusal.provider_code,
-                                               deadline=deadline)
-    return status, reply, sends
+    the call's time limit (which `call` reads by only when the caller hands it too): (status, answer, sends, the
+    credential that answered). xAI documents 429 alone as a request not taken, and no retry-after, so http_json
+    keeps no headers.
+
+    A refusal because the login's usage is used up (`usage_used_up`) made nothing. On an account of the pool it goes
+    once more on the login of the account the pool moves it to (`account_pool.moved_after_refusal`), and what the
+    request made is that account's: a clip is polled with the credential returned here."""
+    while True:
+        started_at = time.time()
+        status, reply, _headers, sends = retry.ask(lambda: (*call("POST", url, credential.token, body), None),
+                                                   provider=address.XAI, who=who, label=label, sleep=sleep,
+                                                   kind=refusal.provider_code, deadline=deadline)
+        moved = account_pool.moved_after_refusal(credential.home, started_at) \
+            if credential.home is not None and usage_used_up(status, reply) and not retry.too_late(deadline) else None
+        if moved is None:
+            return status, reply, sends, credential
+        credential = _login_or_key(moved, {}, datetime.now(timezone.utc))
+
+
+def usage_used_up(status: int, reply: Any) -> bool:
+    """Whether xAI refused a request because what the login may use is used up: no ask again changes it before the
+    user adds credit, or the plan's window ends (`retry.ACT_FIRST`)."""
+    return status == 402 and retry.act_first(address.XAI, reply)
 
 
 TRANSPORT_FAILED = "xai: request failed or timed out; no automatic retry (the server may have accepted it)"

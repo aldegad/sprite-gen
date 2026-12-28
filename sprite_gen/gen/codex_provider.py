@@ -11,7 +11,7 @@ base64 deterministically. The model-reported path is never trusted.
 Decisive flags (each verified in the image-gen skill):
 - `--sandbox workspace-write`  image_gen needs write access, else the tool never registers.
 - `--add-dir <Codex state root>/generated_images`  not in the default writable set; the root is the call's Codex home
-  (`codex_accounts.codex_home`: `CODEX_HOME` when set, else an account pool's account, else `~/.codex`).
+  (`account_pool.call_home`: `CODEX_HOME` when set, else an account pool's account, else `~/.codex`).
 - `--skip-git-repo-check`  the sandbox dir is not a git repo.
 - NO `--ephemeral`  the session jsonl must survive on disk so we can extract from it.
 
@@ -20,7 +20,7 @@ provider resolution, `generate`, the facing check and the guided workflow. Signe
 ChatGPT it runs on the subscription; signed in with an API key it bills that key per call,
 said on stderr before the request leaves like every metered route (`announce_api_billing`).
 Whether `codex exec` ended on codex's usage limit is the other, `usage_limit`: a call on an account an
-account pool chose runs again once where the pool moves it (`codex_accounts.moved_after_refusal`), and a
+account pool chose runs again once where the pool moves it (`account_pool.moved_after_refusal`), and a
 codex that is not signed in or whose usage is used up wherever it may run is what a call turns into the
 user's choice (`gen.run_on_default`).
 """
@@ -36,7 +36,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import codex_accounts
+from . import account_pool
 from .base import (
     CAUSE_USAGE,
     GEN_TIMEOUT_SECONDS,
@@ -162,7 +162,7 @@ def usage_limit(said: list[str]) -> str | None:
 
 
 class CodexUsageLimit(ProviderCannotRun):
-    """`codex exec` ended on its usage limit wherever the call may run (`codex_accounts.moved_after_refusal`). A call
+    """`codex exec` ended on its usage limit wherever the call may run (`account_pool.moved_after_refusal`). A call
     turns it into the question, or for a call that named no provider into the next provider of the order
     (`gen.run_on_default`). `said` is codex's message."""
 
@@ -176,7 +176,7 @@ class CodexLogin:
     reason: str = ""  # why it is not usable
 
 
-def codex_login(home: codex_accounts.CodexHome | None = None) -> CodexLogin:
+def codex_login(home: account_pool.EngineHome | None = None) -> CodexLogin:
     """How `codex` is signed in on `home` (default: the home the environment names), by `codex login status`: exit 0
     and "ChatGPT" in what it
     says is the subscription; exit 0 otherwise is signed in with an API key. No CLI, a probe that
@@ -669,26 +669,23 @@ class CodexProvider:
         if not logins_on():
             raise SystemExit(f"codex-gen: {LOGINS_OFF}; codex runs on its own login only — "
                              "name --provider openai or grok, which run on an API key")
-        # The home the call runs on (`codex_accounts`); a run codex refused for its usage limit there runs again once
+        # The home the call runs on (`account_pool`); a run codex refused for its usage limit there runs again once
         # where the account pool moves it, and the account and its moves are in the report.
-        home = codex_accounts.codex_home()
+        home = account_pool.call_home(account_pool.CODEX)
         while True:
             started_at = time.time()
             try:
                 run = self._generate_on(home, request, workdir)
                 break
             except CodexUsageLimit:
-                moved = codex_accounts.moved_after_refusal(home, started_at)
+                moved = account_pool.moved_after_refusal(home, started_at)
                 if moved is None:
                     raise
                 home = moved
-        if home.account is not None:
-            run.extra["account"] = home.account
-        if home.moves:
-            run.extra["account_moves"] = list(home.moves)
+        run.extra.update(home.report())
         return run
 
-    def _generate_on(self, home: codex_accounts.CodexHome, request: GenRequest, workdir: Path) -> ProviderRun:
+    def _generate_on(self, home: account_pool.EngineHome, request: GenRequest, workdir: Path) -> ProviderRun:
         """One `codex exec` of `request` on `home`."""
         codex_home = home.root
         if not codex_home.is_dir():

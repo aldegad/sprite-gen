@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from sprite_gen.gen import codex_accounts, codex_provider
+from sprite_gen.gen import account_pool, codex_provider
 from sprite_gen.gen.base import GenRequest, verify_png
 
 
@@ -53,7 +53,7 @@ def test_codex_home_set_empty_fails_instead_of_falling_back(monkeypatch) -> None
     monkeypatch.setenv("CODEX_HOME", "   ")
 
     with pytest.raises(SystemExit, match="CODEX_HOME is set but empty"):
-        codex_accounts.codex_home()
+        account_pool.call_home(account_pool.CODEX)
 
 
 def test_resolve_rollout_missing_and_duplicate_fail_loud(tmp_path: Path) -> None:

@@ -1,6 +1,6 @@
 # `sprite-gen gen` — provider-backed image generation (engine SSoT)
 
-> Owns: `sprite-gen gen` / `gen-set`: providers, default resolution, the provider order and what a default codex that cannot run turns into, what a `--mask` means and who takes one, the Codex home a codex call runs on (`CODEX_HOME`, an account pool's account, `~/.codex`) and the one move of a call refused for its usage limit, the model a codex generation runs on (its driver) and the model codex reads a picture on, transparency strategy per provider, the billed knobs (`--quality`, `--resolution`), Higgsfield's two routes (its CLI login, then its API key), Antigravity on the `agy` CLI login and the terms it runs under, Nano Banana 3 on the Gemini API, where every direct provider call goes (`SPRITE_GEN_<PROVIDER>_BASE_URL`) and turning subscription logins off (`SPRITE_GEN_LOGINS`), when a refused provider request is sent again (every direct provider call), row usage · Index: [docs/README.md](README.md)
+> Owns: `sprite-gen gen` / `gen-set`: providers, default resolution, the provider order and what a default codex that cannot run turns into, what a `--mask` means and who takes one, the account a codex or grok call runs on (`CODEX_HOME` or `GROK_HOME`, an account pool's account, `~/.codex` or `~/.grok`) and the one move of a call refused for its usage limit, the model a codex generation runs on (its driver) and the model codex reads a picture on, transparency strategy per provider, the billed knobs (`--quality`, `--resolution`), Higgsfield's two routes (its CLI login, then its API key), Antigravity on the `agy` CLI login and the terms it runs under, Nano Banana 3 on the Gemini API, where every direct provider call goes (`SPRITE_GEN_<PROVIDER>_BASE_URL`) and turning subscription logins off (`SPRITE_GEN_LOGINS`), when a refused provider request is sent again (every direct provider call), row usage · Index: [docs/README.md](README.md)
 
 Generation is a first-class engine module (`sprite_gen/gen/`). One call = a prompt (+ optional reference images) → one **verified** PNG on
 disk, with an optional transparent output whose strategy is decided per provider
@@ -143,25 +143,29 @@ codex that cannot run asks at once (exit 75).**
   The guide then checks the access of the first one that can run, and the pipeline's
   `image_provider` is `order`: call `gen` with no `--provider`.
 
-## Codex accounts from an account pool
+## Accounts from an account pool
 
-When `CODEX_HOME` is unset, `kuma` (the Kuma Studio CLI) is on `PATH`, and `SPRITE_GEN_ACCOUNT_POOL` is not `off`, sprite-gen asks Kuma Studio's account pool which Codex account to use (`sprite_gen/gen/codex_accounts.py`). The pool owns accounts and usage; sprite-gen keeps neither.
+When the engine's home variable is unset (`CODEX_HOME` for codex, `GROK_HOME` for grok), `kuma` (the Kuma Studio CLI) is on `PATH`, and `SPRITE_GEN_ACCOUNT_POOL` is not `off`, sprite-gen asks Kuma Studio's account pool which account a call runs on (`sprite_gen/gen/account_pool.py`). The pool owns accounts and usage; sprite-gen keeps neither. A codex call runs `codex exec` on the account's home; a grok call (`gen --provider grok`, the video verbs, Grok vision) goes to xAI with the login in it, and no grok process is started.
 
-| Condition | Codex home used | Refusal moved |
+| Condition | Home used | Refusal moved |
 | --- | --- | --- |
-| `CODEX_HOME` set (non-empty) | `CODEX_HOME` as given | No |
-| `CODEX_HOME` unset, `kuma` on `PATH`, pool enabled | Home from `kuma` (`null` means `~/.codex`) | Once |
-| `CODEX_HOME` unset, no `kuma` or `SPRITE_GEN_ACCOUNT_POOL=off` | `~/.codex` | No |
+| Home variable set (non-empty) | As given | No |
+| Home variable unset, `kuma` on `PATH`, pool enabled | Home from `kuma` (`null` means the engine's own, `~/.codex` or `~/.grok`) | Once |
+| Home variable unset, no `kuma` or `SPRITE_GEN_ACCOUNT_POOL=off` | `~/.codex` or `~/.grok` | No |
 
-When `CODEX_HOME` is set, sprite-gen uses it as given and never asks the pool or moves the call. Empty `CODEX_HOME` is refused.
+When the variable is set, sprite-gen uses the home as given and never asks the pool or moves the call. An empty one is refused.
 
-Otherwise, sprite-gen runs `kuma engine-account call-home codex --json` for an account id and home (absolute path, or `null` for `~/.codex`), setting `CODEX_HOME` only for a path. If that account is already spent (100% usage before reset, or a usage-limit refusal since its last reading), the pool moves the call before answering so no `codex exec` call hits a known refusal, logging e.g. `[gen] codex: account default is spent (sevenDay, resets 2026-12-10T07:28:24.000Z); the account pool runs the call on account account-c`.
+Otherwise, sprite-gen runs `kuma engine-account call-home <codex|grok> --json` for an account id and home (absolute path, or `null` for the engine's own), setting `CODEX_HOME` for the codex child only for a path. If that account is already spent (100% usage before reset, or a usage-limit refusal since its last reading), the pool moves the call before answering so no call hits a known refusal, logging e.g. `[gen] codex: account default is spent (sevenDay, resets 2026-12-10T07:28:24.000Z); the account pool runs the call on account account-c`.
 
-If `codex exec` still refuses for its usage limit on a pool account, sprite-gen calls `kuma engine-account call-refused codex --account <id> --started-at <epoch ms> --json` once. When moved, stderr prints `[gen] codex: account default hit its usage limit; the account pool runs the call again on account account-b` and the call runs again once; a second refusal is not handed back. If no account has room (`moved: false`), stderr prints `[gen] codex: account X hit its usage limit and the account pool has no other account with room (no-room)` and the call ends via the codex-unavailable path below (`cause: usage-limit`, codex's `reason`, exit 75). A named `--provider codex` also exits 75 and ignores `SPRITE_GEN_CODEX_UNAVAILABLE` and saved defaults.
+If the engine still refuses for its usage limit on a pool account, sprite-gen calls `kuma engine-account call-refused <codex|grok> --account <id> --started-at <epoch ms> --json` once. Codex says so when `codex exec` ends; xAI answers a request HTTP 402 `personal-team-blocked:spending-limit`, having made nothing. When moved, stderr prints `[gen] codex: account default hit its usage limit; the account pool runs the call again on account account-b` and the call runs again once; a second refusal is not handed back. If no account has room (`moved: false`), stderr prints `[gen] codex: account X hit its usage limit and the account pool has no other account with room (no-room)`. A codex call then ends via the codex-unavailable path below (`cause: usage-limit`, codex's `reason`, exit 75), and a named `--provider codex` also exits 75 and ignores `SPRITE_GEN_CODEX_UNAVAILABLE` and saved defaults. A grok call ends on xAI's refusal; for a picture that is grok's usage used up, so a [provider order](#provider-order) goes on to the next provider.
 
-`SPRITE_GEN_ACCOUNT_POOL` accepts `on` (default when unset or empty) or `off`; other values are refused with a message naming them. If `kuma` fails, times out after 30 s, or returns invalid JSON (missing account, non-absolute home, or another engine), sprite-gen logs `[gen] codex: the account pool did not answer (<why>); the call runs on the default Codex home` and runs unmoved on `~/.codex`.
+A clip belongs to the account that asked for it: it is polled and downloaded with that account's login, and the `video-resume` command of an [unfinished one](video.md#an-unfinished-generation) names that account's home (`GROK_HOME=… sprite-gen video-resume …`).
 
-In `--report` JSON, `extra.account` holds the pool's account id when chosen by the pool, and `extra.account_moves` lists `{"from", "to", "cause"}` entries (`spent` with `window` and `resets_at`, or `usage-limit`). Vision checks (`--facing`) run on the pool's home without moving on refusal.
+An account of the pool with a home of its own and no grok login there stops the call naming it. It never turns to `XAI_API_KEY`: the key is for a machine whose own `~/.grok` holds no login.
+
+`SPRITE_GEN_ACCOUNT_POOL` accepts `on` (default when unset or empty) or `off`; other values are refused with a message naming them. If `kuma` fails, times out after 30 s, or returns invalid JSON (missing account, non-absolute home, or another engine), sprite-gen logs `[gen] codex: the account pool did not answer (<why>); the call runs on the default Codex home` and runs unmoved on the engine's own home. A Kuma Studio from before it answered for grok is such a case.
+
+In `--report` JSON, `extra.account` holds the pool's account id when chosen by the pool, and `extra.account_moves` lists `{"from", "to", "cause"}` entries (`spent` with `window` and `resets_at`, or `usage-limit`). Vision checks on codex (`--facing`) run on the pool's home without moving on refusal; on grok they move as a picture does.
 
 ## When codex cannot run — ask, or what you chose
 
@@ -652,7 +656,7 @@ the order as before; any other value stops the call naming the variable.
 
 | Route | `on` (unset) | `off` |
 |---|---|---|
-| xAI (`gen --provider grok`, the video verbs, Grok vision) | the grok login file first (`~/.grok/auth.json`, `GROK_HOME`); `XAI_API_KEY` only without one | `XAI_API_KEY`; the login file and `GROK_HOME` are not looked at |
+| xAI (`gen --provider grok`, the video verbs, Grok vision) | the grok login file first (`GROK_HOME`, [an account pool's account](#accounts-from-an-account-pool), `~/.grok/auth.json`); `XAI_API_KEY` only without one | `XAI_API_KEY`; the login file and `GROK_HOME` are not looked at and no pool is asked |
 | Anthropic (`pixel-draw`) | `claude auth status` first; `ANTHROPIC_API_KEY` only without a subscription login, and for `--batch` | `ANTHROPIC_API_KEY`; `claude` is not run |
 | codex (`gen --provider codex`, its vision checks) | `codex login status`, then `codex exec` | not usable: `codex login status` is not run; a default codex [asks, or runs what you chose](#when-codex-cannot-run--ask-or-what-you-chose), naming `SPRITE_GEN_LOGINS=off`; `--provider codex` stops |
 | Higgsfield (`gen` / `video` / `video-resume --provider higgsfield`) | `higgsfield account status` first; `HF_API_KEY_ID` + `HF_API_KEY_SECRET` or `HF_CREDENTIALS` only without a login | the key; `higgsfield` is not run |

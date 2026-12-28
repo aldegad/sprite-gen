@@ -16,11 +16,13 @@ from pathlib import Path
 
 from . import address, refusal, retry, xai
 from .base import (
+    CAUSE_USAGE,
     GEN_TIMEOUT_SECONDS,
     PROVIDER_GROK,
     RESOLUTIONS,
     TRANSPARENCY_CHROMA,
     GenRequest,
+    ProviderCannotRun,
     ProviderRun,
     announce_api_billing,
     publish_png,
@@ -139,9 +141,9 @@ class GrokProvider:
         # SPRITE_GEN_GEN_TIMEOUT_SECONDS is the image's time limit from its first send: the waits before a
         # refused request goes again count in it (`retry`), and each send reads only what is left of it.
         deadline = started + GEN_TIMEOUT_SECONDS
-        status, reply, sends = xai.post(lambda *a: xai.http_json(*a, timeout=GEN_TIMEOUT_SECONDS, deadline=deadline),
-                                        address.url(address.XAI, endpoint), credential.token, body, who="grok", label="gen",
-                                        deadline=deadline)
+        status, reply, sends, credential = xai.post(
+            lambda *a: xai.http_json(*a, timeout=GEN_TIMEOUT_SECONDS, deadline=deadline),
+            address.url(address.XAI, endpoint), credential, body, who="grok", label="gen", deadline=deadline)
         # The provider's code goes in front, format-checked; the body it sent goes
         # last, as received, with keys and URL query strings masked (refusal.said).
         # The REST image answer has no moderation field (docs.x.ai reference; a
@@ -156,8 +158,11 @@ class GrokProvider:
         # grok-imagine-image-2.0, which another model is entitled to reject.
         if refused is not None:
             scoped = f" (sent with {priced}, documented for {DEFAULT_MODEL})" if priced and body["model"] != DEFAULT_MODEL else ""
-            raise SystemExit(f"grok-gen: {refused.reason('image request failed')} (HTTP {status}){refused.suffix()}; "
-                             f"{retry.tail(sends)}{scoped}{refusal.said(reply, credential.token)}")
+            line = (f"grok-gen: {refused.reason('image request failed')} (HTTP {status}){refused.suffix()}; "
+                    f"{retry.tail(sends)}{scoped}{refusal.said(reply, credential.token)}")
+            if xai.usage_used_up(status, reply):  # the subscription's usage is used up, wherever the call may run
+                raise ProviderCannotRun(line, cause=CAUSE_USAGE, said=f"HTTP {status}{refused.suffix()}")
+            raise SystemExit(line)
         items = reply.get("data") if isinstance(reply, dict) else None
         if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
             raise SystemExit("grok-gen: expected exactly one image in the response; nothing published")
@@ -168,4 +173,5 @@ class GrokProvider:
                            "aspect_ratio_source": "reference" if len(request.refs) == 1 else "request-or-auto",
                            # Absent = the service default, which the report must not
                            # invent a name for (`auto` differs per endpoint).
-                           **{knob: body[knob] for knob in ("quality", "resolution") if knob in body}})
+                           **{knob: body[knob] for knob in ("quality", "resolution") if knob in body},
+                           **credential.report()})

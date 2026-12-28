@@ -43,7 +43,10 @@ Invariants:
 | `XAI_API_KEY` | an xAI console API key | console credit | `export XAI_API_KEY=xai-…` |
 
 Resolution order is fixed for both images and videos: **the Grok subscription
-login wins**, even when `XAI_API_KEY` is set. `GROK_HOME` relocates `~/.grok`.
+login wins**, even when `XAI_API_KEY` is set. `GROK_HOME` relocates `~/.grok`; with it
+unset and Kuma Studio on this machine, its account pool names the Grok account a call
+runs on and moves a call refused for its used-up usage once
+([accounts from an account pool](gen.md#accounts-from-an-account-pool)).
 Only when no login file exists can the configured API key use console credits.
 An expired, unreadable, corrupt or API-rejected login stops the request; it never
 switches to API credit.
@@ -252,6 +255,9 @@ video: generation <id> is done, but its download got no answer (last: timed out)
 video: generation <id> is done, but its poll named no video url to download; the clip is made and may be billed — ask for request_id=<id> again with `…` instead of submitting a new request; nothing was written
 video: generation <id> is done, but its download brought 34 bytes that are not an mp4 (no ftyp box); the clip is made and may be billed — ask for request_id=<id> again with `…` instead of submitting a new request; nothing was written
 ```
+
+A request made on an account of an account pool is that account's, so the command names
+its home: `GROK_HOME=<home> sprite-gen video-resume …`.
 
 A POST that gets no answer it can read is not unfinished: no `request_id` could be
 read, so it ends at once and is never sent again. Its line is the transport's own

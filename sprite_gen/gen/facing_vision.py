@@ -59,11 +59,11 @@ def codex_inspect(path: Path, workdir: Path, *, prompt: str = INSPECTION_PROMPT,
                   model: str | None = None, effort: str | None = None) -> tuple[str, dict]:
     # Isolated cwd and ephemeral session: no project instructions, no stale
     # output reuse and no persistent vision rollouts. Uses the existing login
-    # on the call's Codex home (`codex_accounts.codex_home`), on its config's
+    # on the call's Codex home (`account_pool.call_home`), on its config's
     # model and effort unless the call names them.
-    from .codex_accounts import codex_home
+    from .account_pool import CODEX, call_home
     from .codex_provider import BINARY, announce_codex_billing, codex_login
-    home = codex_home()
+    home = call_home(CODEX)
     login = codex_login(home)
     if login.source is None:
         raise SystemExit(f"{_tag(label)}: {login.reason}")
@@ -96,8 +96,8 @@ def grok_inspect(path: Path, *, credential=None, call=None, prompt: str = INSPEC
     # The question's time limit is the transport's read timeout, from its first send: the waits before a
     # refused one goes again count in it (`retry`), and each send reads only what is left of it.
     send, deadline = call or xai.http_json, time.monotonic() + xai.HTTP_TIMEOUT_SECONDS
-    status, reply, _sends = xai.post(lambda *a: send(*a, deadline=deadline), address.url(address.XAI, "/responses"),
-                                     credential.token, request_body(path, GROK_MODEL, prompt=prompt, detail=detail),
-                                     who="grok", label=_tag(label), deadline=deadline)
+    status, reply, _sends, credential = xai.post(
+        lambda *a: send(*a, deadline=deadline), address.url(address.XAI, "/responses"), credential,
+        request_body(path, GROK_MODEL, prompt=prompt, detail=detail), who="grok", label=_tag(label), deadline=deadline)
     text, metadata = response_text(status, reply, label=label)
-    return text, {**metadata, "auth_source": credential.source, "transport": "xai-api"}
+    return text, {**metadata, "auth_source": credential.source, "transport": "xai-api", **credential.report()}

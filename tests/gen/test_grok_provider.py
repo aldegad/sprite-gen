@@ -140,7 +140,7 @@ def test_a_rate_limit_is_sent_again_only_within_the_time_limit_of_the_image(tmp_
         now[0] += seconds
 
     for module in (grok, retry, xai):
-        monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: now[0]))
+        monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: now[0], time=lambda: now[0]))
     monkeypatch.setattr(retry, "_sleep", sleep)
     monkeypatch.setattr(grok, "GEN_TIMEOUT_SECONDS", 20)
     limited = (429, {"code": "resource-exhausted", "error": "slow down"})
@@ -164,7 +164,7 @@ def test_a_rate_limit_whose_wait_woke_past_the_time_limit_is_not_sent_again(tmp_
         now[0] += seconds + 0.020
 
     for module in (grok, retry, xai):
-        monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: now[0]))
+        monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: now[0], time=lambda: now[0]))
     monkeypatch.setattr(retry, "_sleep", sleep)
     monkeypatch.setattr(grok, "GEN_TIMEOUT_SECONDS", 8.010)
     api["script"] = [(429, {"code": "resource-exhausted", "error": "slow down"}), (200, api["body"])]

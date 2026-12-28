@@ -85,7 +85,9 @@ ACT_FIRST: dict[str, frozenset[str]] = {
     address.ANTHROPIC: frozenset({"enforced_spend_limit_reached"}),
     address.OPENAI: frozenset({"credit_balance_exhausted", "organization_spend_limit_exceeded",
                          "project_spend_limit_exceeded", "organization_usage_limit_exceeded", "insufficient_quota"}),
-    address.XAI: frozenset(),
+    # A Grok subscription whose usage is used up (HTTP 402): "You have run out of credits or need a Grok
+    # subscription. Add credits ... or upgrade" (its live answer, 2026-12; docs.x.ai names no such code).
+    address.XAI: frozenset({"personal-team-blocked:spending-limit"}),
     address.HIGGSFIELD: frozenset(),
     address.GEMINI: frozenset({"quota_exceeded", "payment_required"}),
 }
@@ -111,11 +113,14 @@ def retry_after(headers: Any) -> float | None:
 
 
 def act_first(provider: str, body: Any) -> bool:
-    error = body.get("error") if isinstance(body, dict) else None
-    if not isinstance(error, dict):
+    if not isinstance(body, dict):
         return False
-    details = error.get("details") if isinstance(error.get("details"), dict) else {}
-    said = (error.get("code"), error.get("type"), details.get("error_code"))
+    error = body.get("error")
+    if isinstance(error, dict):
+        details = error.get("details") if isinstance(error.get("details"), dict) else {}
+        said = (error.get("code"), error.get("type"), details.get("error_code"))
+    else:  # xAI's refusals put the code beside an `error` text
+        said = (body.get("code"),)
     return any(isinstance(word, str) and word in ACT_FIRST[provider] for word in said)
 
 
