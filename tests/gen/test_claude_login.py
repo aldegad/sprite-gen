@@ -136,7 +136,7 @@ def test_a_message_maps_onto_the_flags_and_stdin(monkeypatch):
     reply = claude_login.send_message(body, label="pixel-draw pick", run=run)
     (call,) = run.calls
     args = call["args"]
-    assert args[1:] == ["-p", "--model", "claude-opus-5-5", "--effort", "low", "--input-format", "stream-json",
+    assert args[1:] == ["-p", "--model", "claude-opus-5-6", "--effort", "low", "--input-format", "stream-json",
                         "--output-format", "stream-json", "--verbose", "--system-prompt", "", "--tools", "",
                         "--strict-mcp-config", "--no-session-persistence", "--safe-mode", "--max-turns", "1",
                         "--json-schema", '{"type":"object"}']

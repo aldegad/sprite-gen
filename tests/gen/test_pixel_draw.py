@@ -146,7 +146,7 @@ def test_one_candidate_is_drawn_checked_and_written(tmp_path, claude, capsys):
     assert {k: call[k] for k in ("id", "purpose", "candidate", "outcome", "mode", "model", "effort", "max_tokens",
                                  "request_id", "stop_reason", "thinking_tokens")} == {
         "id": "c1-gen1", "purpose": "generate", "candidate": "c1", "outcome": "reply", "mode": "realtime",
-        "model": "claude-opus-5-5", "effort": "high", "max_tokens": 32000, "request_id": "req_c1-gen1",
+        "model": "claude-opus-5-6", "effort": "high", "max_tokens": 32000, "request_id": "req_c1-gen1",
         "stop_reason": "end_turn", "thinking_tokens": 2300}
     assert call["cost_usd"] == api.cost_usd(call["usage"], batch=False) == report["cost_usd"]
     assert report["usage"]["output_tokens"] == 2515 and report["usage"]["thinking_tokens"] == 2300
@@ -163,7 +163,7 @@ def test_one_candidate_is_drawn_checked_and_written(tmp_path, claude, capsys):
     record = json.loads((out / "calls" / "c1-gen1.json").read_text(encoding="utf-8"))
     assert record["reply"]["text"] == SPRITE16 and record["prompt"].startswith("Draw: a knight\nCanvas: exactly 16x16")
     body = fake.asked[0][1]
-    assert body["model"] == "claude-opus-5-5" and body["system"] == pixel_draw.SYSTEM
+    assert body["model"] == "claude-opus-5-6" and body["system"] == pixel_draw.SYSTEM
     assert body["thinking"] == {"type": "adaptive", "display": "summarized"} and body["output_config"] == {"effort": "high"}
     request = json.loads((out / "request.json").read_text(encoding="utf-8"))
     assert request["palette"] == {"name": "free:16", "limit": 16, "colors": []} and request["frames"] == ["sprite"]
