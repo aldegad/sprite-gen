@@ -100,6 +100,9 @@ NOT_RIFE_SKIPS = {
     # Only Windows makes the lock entry on a CreateFileW handle handed to a descriptor; on POSIX os.open gives the
     # descriptor itself, so the lane's Linux host has no handle to close (its cross-platform twin, the descriptor case, runs).
     "tests/spec/test_run_dir_lock.py::test_a_lock_entry_handle_that_cannot_become_a_descriptor_is_closed_on_windows",
+    # Only Windows has the regional format the case reads, through GetLocaleInfoEx and the C runtime; the lane's Linux
+    # host has neither (the point it gives there is measured by its own case).
+    "tests/video/test_rife.py::test_the_decimal_separator_is_the_one_the_c_runtime_reads_a_number_with",
 }
 
 
