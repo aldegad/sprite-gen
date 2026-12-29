@@ -2,6 +2,14 @@
 
 All notable public changes to `sprite-gen` are recorded here. Versions track the `version:` field in `SKILL.md` and `pyproject.toml`.
 
+## v4.8.1 - `pixel-draw` draws on Claude Opus 5.6
+
+**Upgrading from 4.8.0: `pixel-draw` and its pick between candidates run on `claude-opus-5-6` where they ran on `claude-opus-5-5`. The flags, the prompt, the gates, the price per token and the output cap are the same. On `ANTHROPIC_API_KEY`, Opus 5.6 needs 30-day data retention unless your organization is eligible to use it without; a request that does not meet it is refused with a 400. No new dependency.**
+
+### Pixel art
+
+- **Changed: `pixel-draw` draws, repairs and picks with `claude-opus-5-6`.** The measurements in the document were made on `claude-opus-5-5` and are dated so; they are not measured again here. [pixel-draw](docs/pixel-draw.md)
+
 ## v4.8.0 - Grok calls run on the account the pool names, and a provider order goes on past a used-up Grok
 
 **Upgrading from 4.7.0: a Grok call on a machine with Kuma Studio now runs on the account its account pool names, where it always ran on `~/.grok`. `GROK_HOME` or `SPRITE_GEN_ACCOUNT_POOL=off` keeps it where it was. No new dependency.**

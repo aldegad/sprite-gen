@@ -137,7 +137,7 @@ For each candidate, independently (in parallel, or in one batch):
    (a frame past the physical cap, feet off the floor row) warn; G8 also notes a frame past the safe
    area within the cap in an info line, which asks for nothing. G3, G4, G5 and G8 are judgments
    sprite-gen already makes elsewhere, asked rather than copied ([below](#what-it-takes-from-sprite-gen)).
-5. **G7 pick.** Of two or more candidates that passed, one vision call (`claude-opus-5-5`, effort
+5. **G7 pick.** Of two or more candidates that passed, one vision call (`claude-opus-5-6`, effort
    low, structured output) looks at all of them on one sheet, shuffled under letters, scores each and
    names the best; with `--pick human` nobody picks and the candidates wait for a person. One that
    passed alone is the pick.
@@ -455,7 +455,7 @@ the route it gets.
 
 | | Value | Source |
 |---|---|---|
-| Model | `claude-opus-5-5` | Models API `GET /v1/models/claude-opus-5-5`, 2026-10-12: output cap 128,000 tokens |
+| Model | `claude-opus-5-6` | [model page](https://platform.claude.com/docs/en/models/opus-5-6/overview), 2026-12-30: output cap 128,000 tokens; the measurements on this page dated October were made on `claude-opus-5-5` |
 | Thinking | `{type: adaptive, display: summarized}` | the only mode the model takes (`disabled` and a token budget are 400s); the summary keeps the stream alive and is kept in `calls/` |
 | Effort | `output_config.effort`, always sent | the model's own default is `medium`, so the run never leaves it implicit |
 | Price | $4 input, $20 output per million tokens; thinking is billed as output; Message Batches half | platform.claude.com pricing, 2026-10-12 |

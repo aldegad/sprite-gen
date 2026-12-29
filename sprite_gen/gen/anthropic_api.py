@@ -15,7 +15,7 @@ the same job. What ends an exchange unanswered (`NO_ANSWER`), the words for it
   `message_delta` (stop reason, cumulative usage) and `message_stop`; `ping` at any time; an
   `error` event may arrive mid-stream (`overloaded_error`). The response header `request-id`
   names the request.
-- `claude-opus-5-5` takes `thinking: {type: adaptive}` only (`disabled` and a token budget are
+- `claude-opus-5-6`, like `claude-opus-5-5`, takes `thinking: {type: adaptive}` only (`disabled` and a token budget are
   400s) and `output_config.effort` low|medium|high|xhigh|max, default medium — so the effort is
   always sent. Thinking tokens are billed as output and reported under
   `usage.output_tokens_details.thinking_tokens`.
@@ -48,12 +48,12 @@ from .xai import NO_ANSWER, error_body, no_answer_reason
 
 API_VERSION = "2023-06-01"
 AUTH_ENV = "ANTHROPIC_API_KEY"
-MODEL = "claude-opus-5-5"
+MODEL = "claude-opus-5-6"
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
-# Output cap of claude-opus-5-5 (Models API `max_tokens`, measured 2026-10-12).
+# Output cap of claude-opus-5-6 (platform.claude.com/docs/en/models/opus-5-6/overview, read 2026-12-30).
 MODEL_MAX_TOKENS = 128000
 
-# USD per million tokens, platform.claude.com/docs/en/about-claude/pricing (2026-10-12 확인).
+# USD per million tokens, platform.claude.com/docs/en/models/opus-5-6/overview (2026-12-30 확인).
 PRICE_PER_MTOK = {
     MODEL: {"input": 4.00, "cache_write_5m": 5.00, "cache_write_1h": 8.00, "cache_read": 0.20, "output": 20.00},
 }

@@ -96,7 +96,7 @@ def test_a_streamed_message_is_read_event_by_event(server):
     assert asked["path"] == "/v1/messages" and asked["headers"]["x-api-key"] == KEY
     assert asked["headers"]["anthropic-version"] == "2023-06-01"
     sent = asked["body"]
-    assert sent["stream"] is True and sent["model"] == "claude-opus-5-5" and sent["max_tokens"] == 32000
+    assert sent["stream"] is True and sent["model"] == "claude-opus-5-6" and sent["max_tokens"] == 32000
     assert sent["thinking"] == {"type": "adaptive", "display": "summarized"} and sent["output_config"] == {"effort": "high"}
 
 
